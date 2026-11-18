@@ -1,5 +1,6 @@
 //! The alarm clock application: starts the services, wires them to the UI
-//! and runs it: the clock screen, and the pages that edit the alarms.
+//! and runs it: the clock screen, the pages that edit the alarms, and the
+//! settings.
 //!
 //! Start-up order: board → clock from the RTC → config from the SD card →
 //! Wi-Fi thread → player and built-in speaker → touch thread → USB audio
@@ -15,6 +16,7 @@ mod bench;
 mod clock_screen;
 mod name_page;
 mod power;
+mod settings_page;
 mod sound_page;
 mod texts;
 
@@ -56,7 +58,7 @@ fn new_window() -> AppWindow {
 fn depth(page: Page) -> u8 {
     match page {
         Page::Clock => 0,
-        Page::AlarmList => 1,
+        Page::AlarmList | Page::Settings => 1,
         Page::Alarm => 2,
         // Below the alarm page; the others are never shown by `show_page`.
         _ => 3,
@@ -64,7 +66,8 @@ fn depth(page: Page) -> u8 {
 }
 
 /// Shows `page`, sliding it in: the alarm pages come up over the clock and
-/// go down again; within them deeper pages come from the right. Leaving the
+/// go down again; within them deeper pages come from the right. The
+/// settings come from the right of the clock and go back there. Leaving the
 /// sound page ends what it runs (TIDAL, AirDrop, a preview), whatever made
 /// it go: its buttons, the idle timeout, an alarm ringing.
 fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
@@ -78,7 +81,13 @@ fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
     if from == Page::Sound {
         sound_page::leave(window, ctx);
     }
-    let direction = if from == Page::Clock {
+    let direction = if from == Page::Settings || page == Page::Settings {
+        if depth(page) > depth(from) {
+            Direction::Forward
+        } else {
+            Direction::Back
+        }
+    } else if from == Page::Clock {
         Direction::Up
     } else if page == Page::Clock {
         Direction::Down
@@ -184,6 +193,8 @@ async fn app(
     };
     texts::init(config.language);
     clock::set_time_zone(&config.time_zone);
+    // Before the alarms are moved out of `config`.
+    let shown = settings_page::Shown::new(&config);
     let nvs = EspDefaultNvsPartition::take().expect("NVS");
     let wifi = net::start(
         net::Setup {
@@ -248,6 +259,7 @@ async fn app(
         i2c.clone(),
         speaker.clone(),
     );
+    settings_page::start(&ui, &ctx, shown, wifi.clone());
     let _ticker = clock_screen::start(&ui, &ctx, speaker, wifi);
 
     // The light meter owns the backlight: full at first, then the room's.

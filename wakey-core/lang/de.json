@@ -30,7 +30,10 @@
     "stop_hint": "Zum Ausschalten die Taste halten",
     "tidal_scan": "Mit dem Handy scannen und bei TIDAL bestätigen.",
     "config_error": "config.json ist fehlerhaft",
-    "config_error_help": "Die Datei auf der Speicherkarte korrigieren und den Wecker neu starten. Bis dahin läuft er nicht, auch kein Alarm."
+    "config_error_help": "Die Datei auf der Speicherkarte korrigieren und den Wecker neu starten. Bis dahin läuft er nicht, auch kein Alarm.",
+    "settings_display": "Anzeige",
+    "settings_wifi": "WLAN",
+    "settings_about": "Info"
   },
   "clock": {
     "no_alarm": "Kein Wecker gestellt",
@@ -83,5 +86,33 @@
     "not_configured": "Kein WLAN eingerichtet (config.json).",
     "no_connection": "Keine Verbindung zu „{ssid}“.",
     "failed": "WLAN-Fehler."
+  },
+  "settings": {
+    "sleep": "Bildschirm aus",
+    "sleep_dark": "Im Dunkeln",
+    "sleep_always": "Immer",
+    "sleep_never": "Nie",
+    "sleep_after": "Nach",
+    "seconds": "{n} s",
+    "night_pixels": "Helligkeit nachts",
+    "percent": "{n} %",
+    "network": "Netzwerk",
+    "not_set_up": "Nicht eingerichtet",
+    "status": "Status",
+    "starting": "Startet …",
+    "connecting": "Verbindet …",
+    "connected": "Verbunden",
+    "off": "Aus bis zum nächsten Abgleich",
+    "failed": "Fehlgeschlagen",
+    "ip": "IP-Adresse",
+    "signal": "Signal",
+    "dbm": "{n} dBm",
+    "sync": "Uhrzeit-Abgleich",
+    "every_hours": "Alle {n} h",
+    "version": "Version",
+    "language": "Sprache",
+    "language_name": "Deutsch",
+    "time_zone": "Zeitzone",
+    "location": "Standort"
   }
 }

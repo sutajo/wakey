@@ -95,12 +95,12 @@ Two states; the second is a display sleep, not chip light sleep (see below):
 
 | State | Display | Wi-Fi | USB-A 5 V | Wakes on |
 | --- | --- | --- | --- | --- |
-| On | on, brightness from the room's light | only for a session (clock sync, TIDAL) or AirDrop | only on the settings pages and from 60 s before something rings | – |
+| On | on, brightness from the room's light | only for a session (clock sync, TIDAL) or AirDrop | only on the alarm pages and from 60 s before something rings | – |
 | Display sleep | backlight off, panel at 33 Hz | as above | as above | any touch, alarm, daylight |
 
 Display sleep starts after `power.sleep_after_s` (60 s) without a touch on the clock page, when `power.sleep_when` allows it: `"dark"` (default) in a dark room (the light meter's night mode) or on battery; `"always"`; `"never"`. It ends on a touch (which only wakes), when an alarm rings, and when the condition ends (daylight on USB power).
 
-In display sleep: backlight off, nothing drawn, light meter running ([`app/power.rs`](../firmware/src/app/power.rs), `ui::power`); the panel streams at 33 Hz instead of 66 Hz (the display link is rebuilt for it, 0.45 s each way); USB-A is off except on the settings pages and from 60 s before something rings (the Pebble is ready ~1 s after USB-A comes on, well within that lead); the built-in speaker's codec and I2S are off while silent. The panel is not put into sleep mode: the ST7123's touch stops scanning then. Measured at the USB-C input (5 V, Pebble switched on): screen on 237–242 mA; backlight off alone 237 mA; USB-A off −80 mA and 33 Hz −21 mA: ~138 mA; with the codec and I2S off 132 mA asleep (dipping to ~99 mA now and then).
+In display sleep: backlight off, nothing drawn, light meter running ([`app/power.rs`](../firmware/src/app/power.rs), `ui::power`); the panel streams at 33 Hz instead of 66 Hz (the display link is rebuilt for it, 0.45 s each way); USB-A is off except on the alarm pages and from 60 s before something rings (the Pebble is ready ~1 s after USB-A comes on, well within that lead); the built-in speaker's codec and I2S are off while silent. The panel is not put into sleep mode: the ST7123's touch stops scanning then. Measured at the USB-C input (5 V, Pebble switched on): screen on 237–242 mA; backlight off alone 237 mA; USB-A off −80 mA and 33 Hz −21 mA: ~138 mA; with the codec and I2S off 132 mA asleep (dipping to ~99 mA now and then).
 
 **Not chip light sleep:** a single tap must wake the clock, and from light sleep it cannot: the ST7123 senses touches only while the P4 streams video, which light sleep stops; in its "Smart Wake Up" mode it keeps sensing but reports only gestures (double tap, long press), never a single tap. A double-tap wake from light sleep works (with `gpio_sleep_sel_dis(23)` and the whole display link rebuilt after waking) and would save an estimated 0.1–0.2 W more (details in [pitfalls.md](pitfalls.md#touch-and-i2c)).
 

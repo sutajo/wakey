@@ -65,6 +65,7 @@ pub struct Texts {
     pub airdrop: AirdropTexts,
     pub tidal: TidalTexts,
     pub network: NetworkTexts,
+    pub settings: SettingsTexts,
 }
 
 /// Fixed texts the pages show as they are (the Slint struct `Labels`:
@@ -100,6 +101,10 @@ pub struct Labels {
     pub tidal_scan: String,
     pub config_error: String,
     pub config_error_help: String,
+    /// The settings page's tabs.
+    pub settings_display: String,
+    pub settings_wifi: String,
+    pub settings_about: String,
 }
 
 /// A Slint struct `$ty` with the fields of [`Labels`] (kebab-case there),
@@ -110,7 +115,8 @@ macro_rules! slint_labels {
         $crate::slint_labels!(@fields $ty, $labels;
             cancel, save, done, delete, clock, new_alarm, no_alarms, name, name_optional,
             name_hint, days, choose_a_day, sound, alarm, files, volume, fade_in, off, preview,
-            stop, space, hold_to_stop, stop_hint, tidal_scan, config_error, config_error_help)
+            stop, space, hold_to_stop, stop_hint, tidal_scan, config_error, config_error_help,
+            settings_display, settings_wifi, settings_about)
     };
     (@fields $ty:ident, $labels:expr; $($field:ident),*) => {{
         let labels: &$crate::lang::Labels = &$labels;
@@ -204,6 +210,42 @@ pub struct NetworkTexts {
     /// `{ssid}`.
     pub no_connection: String,
     pub failed: String,
+}
+
+/// The settings page's rows: a name, and values with changing parts.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsTexts {
+    /// When the screen goes off (`power.sleep_when`), and its values.
+    pub sleep: String,
+    pub sleep_dark: String,
+    pub sleep_always: String,
+    pub sleep_never: String,
+    pub sleep_after: String,
+    /// `{n}`, as are `percent`, `dbm` and `every_hours`.
+    pub seconds: String,
+    pub night_pixels: String,
+    pub percent: String,
+    pub network: String,
+    pub not_set_up: String,
+    /// The Wi-Fi's state, and its values.
+    pub status: String,
+    pub starting: String,
+    pub connecting: String,
+    pub connected: String,
+    pub off: String,
+    pub failed: String,
+    pub ip: String,
+    pub signal: String,
+    pub dbm: String,
+    pub sync: String,
+    pub every_hours: String,
+    pub version: String,
+    pub language: String,
+    /// The language's own name for itself.
+    pub language_name: String,
+    pub time_zone: String,
+    pub location: String,
 }
 
 impl Texts {

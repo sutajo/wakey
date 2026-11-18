@@ -89,8 +89,9 @@ The clock shows the time and syncs it over Wi-Fi within a minute. On this first 
 | snooze | Tap anywhere on the screen while the alarm rings. |
 | stop an alarm | Hold the button at the bottom of the screen for 1.5 seconds. |
 | wake the display | Tap it. |
+| see the settings | Tap the clock face: a cogwheel shows at the top right for 10 seconds. Tap it. |
 
-A settings page left alone goes back to the clock after a minute. The clock face shows a small symbol when no USB speaker is connected (alarms then ring on the built-in speaker) or when there is no network.
+A page left alone goes back to the clock after a minute. The clock face shows a small symbol when no USB speaker is connected (alarms then ring on the built-in speaker) or when there is no network.
 
 <p align="center">
   <img src="docs/images/sound-files.png" width="49%" alt="Sound page with the files on the card, the volume and the fade-in">

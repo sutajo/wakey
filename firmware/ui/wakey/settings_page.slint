@@ -1,0 +1,156 @@
+// The settings: tabs on the left, the chosen tab's settings on the right,
+// one row each (a name and its value). Opened by the cogwheel on the clock
+// page, it slides in from the right; "‹ Clock" goes back.
+//
+// ┌ ‹ Clock ──────────────────────────────────────────────┐
+// │ (Display)   │ Screen off                 In the dark  │
+// │  Wi-Fi      │ After                             60 s  │
+// │  About      │ Brightness at night               35 %  │
+// └───────────────────────────────────────────────────────┘
+//
+// What the rows say is the view model's (`src/app/settings_page.rs`): the
+// page only draws them.
+
+import { Lang } from "lang.slint";
+import { Theme, BackButton } from "theme.slint";
+
+export enum SettingsTab { display, wifi, about }
+
+export struct SettingRow {
+    label: string,
+    value: string,
+}
+
+// Set from Rust (`src/app/settings_page.rs`).
+export global Settings {
+    in property <SettingsTab> tab;
+    // The chosen tab's rows.
+    in property <[SettingRow]> rows;
+    callback back();
+    callback select-tab(SettingsTab);
+    // Once a second while the page is shown: values that change (the
+    // Wi-Fi's state).
+    callback tick();
+}
+
+// The tabs, one above the other. As high as a Button (88 px): smaller
+// targets get missed. The chosen tab's background slides to a new choice.
+component TabBar inherits Rectangle {
+    in property <[string]> items;
+    in property <int> selected;
+    callback chosen(int);
+    property <length> item-height: 88px;
+    property <length> pitch: self.item-height + 12px;
+
+    Rectangle {
+        y: root.selected * root.pitch;
+        height: root.item-height;
+        border-radius: root.item-height / 2;
+        background: Theme.accent-dark;
+        animate y { duration: 180ms; easing: ease-out; }
+    }
+    for item[i] in root.items: Rectangle {
+        y: i * root.pitch;
+        height: root.item-height;
+        border-radius: root.item-height / 2;
+        background: ta.pressed && i != root.selected ? Theme.surface : transparent;
+        Text {
+            x: 40px;
+            width: parent.width - 2 * 40px;
+            text: item;
+            font-size: 40px;
+            color: i == root.selected ? Theme.text : Theme.text-dim;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        ta := TouchArea {
+            clicked => {
+                if (i != root.selected) {
+                    root.chosen(i);
+                }
+            }
+        }
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    width: 1280px;
+    height: 720px;
+    background: Theme.background;
+
+    TouchArea { }
+    Timer {
+        interval: 1s;
+        running: true;
+        triggered => { Settings.tick(); }
+    }
+
+    BackButton {
+        x: 24px;
+        y: 20px;
+        width: 240px;
+        text: Lang.labels.clock;
+        clicked => { Settings.back(); }
+    }
+
+    property <[SettingsTab]> tabs: [SettingsTab.display, SettingsTab.wifi, SettingsTab.about];
+    TabBar {
+        x: 40px;
+        y: 132px;
+        width: 320px;
+        height: 3 * 100px;
+        items: [Lang.labels.settings-display, Lang.labels.settings-wifi, Lang.labels.settings-about];
+        selected: Settings.tab == SettingsTab.display ? 0 : Settings.tab == SettingsTab.wifi ? 1 : 2;
+        chosen(i) => { Settings.select-tab(root.tabs[i]); }
+    }
+
+    // As the alarm list's rows: a card from below the header to the
+    // margin at the bottom.
+    Rectangle {
+        x: 40px + 320px + 24px;
+        y: 132px;
+        width: parent.width - self.x - 40px;
+        height: parent.height - self.y - 32px;
+        border-radius: 28px;
+        background: Theme.card;
+
+        property <length> pitch: 104px;
+        for row[i] in Settings.rows: Rectangle {
+            y: 18px + i * parent.pitch;
+            height: parent.pitch;
+            // A line between rows.
+            if i > 0: Rectangle {
+                x: 40px;
+                y: 0;
+                width: parent.width - 2 * 40px;
+                height: 2px;
+                background: Theme.surface;
+            }
+            label := Text {
+                x: 40px;
+                width: self.preferred-width;
+                text: row.label;
+                font-size: 40px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            // A value too long for 40 px (a time zone rule) takes the
+            // secondary size before it is cut.
+            large := Text {
+                visible: false;
+                text: row.value;
+                font-size: 40px;
+            }
+            Text {
+                x: label.x + label.width + 40px;
+                width: parent.width - self.x - 40px;
+                text: row.value;
+                font-size: large.preferred-width > self.width ? 30px : 40px;
+                color: Theme.text-dim;
+                overflow: elide;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

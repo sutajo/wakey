@@ -75,7 +75,9 @@ pub fn start(
             .borrow()
             .secs_to_ring()
             .is_some_and(|s| s <= USB_LEAD_S);
-        let usb_wanted = soon || window.get_page() != Page::Clock;
+        // The alarm pages preview sounds; the clock and the settings play
+        // none.
+        let usb_wanted = soon || !matches!(window.get_page(), Page::Clock | Page::Settings);
         if usb_wanted != usb_on {
             usb.set_power(usb_wanted);
             usb_on = usb_wanted;

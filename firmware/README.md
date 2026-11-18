@@ -47,6 +47,7 @@ src/
 │  │                   tidal.rs (TIDAL tab), airdrop.rs (Files tab's AirDrop rows),
 │  │                   rows.rs (rows for the list layer)
 │  ├─ name_page.rs     name keyboard view model
+│  ├─ settings_page.rs settings page view model (tabs, read-only rows)
 │  ├─ clock_screen.rs  clock page view model (time, date, sky, alarm, missing speaker/network)
 │  ├─ power.rs         when the display sleeps and wakes, USB-A power
 │  ├─ texts.rs         the language's texts: the pages' labels, what the services report

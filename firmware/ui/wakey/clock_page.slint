@@ -1,7 +1,8 @@
 // The clock face: the time, the date, the next alarm and, only when
 // something is wrong, symbols for a missing speaker or network, on a sky
 // that follows the sun (`wakey_core::sky`, colours set from Rust). Text
-// other than the digits is translucent white, readable on any sky.
+// other than the digits is translucent white, readable on any sky. A tap
+// fades in a cogwheel at the top right for 10 s: the way to the settings.
 //
 // The time is one string ("07:38"), drawn one character per item, each as
 // wide as its glyph: the spacing is the font's, and a changed digit rolls
@@ -47,6 +48,8 @@ export global Clock {
     callback stop();
     // The alarm line was touched (idle only).
     callback open-alarm();
+    // The cogwheel was touched.
+    callback open-settings();
 }
 
 export component ClockPage inherits Rectangle {
@@ -60,10 +63,29 @@ export component ClockPage inherits Rectangle {
     property <color> soft: Theme.text.with-alpha(0.72);
     property <color> faint: Theme.text.with-alpha(0.45);
 
-    // Snooze: the whole screen, under everything else.
+    // The cogwheel: shown after a tap (idle only), until 10 s after the
+    // last one. It fades in and out; nothing else on the page moves.
+    property <bool> cog-shown;
+    property <float> cog-alpha: root.cog-shown && root.idle ? 1 : 0;
+    animate cog-alpha { duration: root.cog-shown ? 250ms : 600ms; easing: ease-in-out; }
+    cog-timer := Timer {
+        interval: 10s;
+        running: root.cog-shown;
+        triggered => { root.cog-shown = false; }
+    }
+
+    // The whole screen, under everything else: idle, a tap shows the
+    // cogwheel (or keeps it for another 10 s); ringing, it snoozes.
     TouchArea {
-        enabled: root.ringing && Clock.snoozes-left > 0;
-        clicked => { Clock.snooze(); }
+        enabled: root.idle || (root.ringing && Clock.snoozes-left > 0);
+        clicked => {
+            if (root.idle) {
+                root.cog-shown = true;
+                cog-timer.restart();
+            } else {
+                Clock.snooze();
+            }
+        }
     }
 
     // Never shown: embeds the time's glyphs at 280 px. Glyphs are embedded
@@ -166,6 +188,30 @@ export component ClockPage inherits Rectangle {
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) {
                 Clock.open-alarm();
+            }
+        }
+    }
+
+    // Top right: the cogwheel, in the bottom line's colour (the top of the
+    // sky is dark at any time of day). Touching it opens the settings (the
+    // slide starts at once).
+    if root.cog-alpha > 0: Icon {
+        kind: IconKind.settings;
+        x: parent.width - 40px - self.width;
+        y: 40px;
+        width: 56px;
+        height: 56px;
+        color: Theme.text.with-alpha(0.72 * root.cog-alpha);
+    }
+    TouchArea {
+        x: parent.width - 136px;
+        y: 0;
+        width: 136px;
+        height: 136px;
+        enabled: root.cog-shown && root.idle;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                Clock.open-settings();
             }
         }
     }

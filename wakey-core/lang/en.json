@@ -30,7 +30,10 @@
     "stop_hint": "Hold the button to switch off",
     "tidal_scan": "Scan with your phone and confirm at TIDAL.",
     "config_error": "config.json is invalid",
-    "config_error_help": "Correct the file on the SD card and restart the clock. Until then it does not run, and no alarm rings."
+    "config_error_help": "Correct the file on the SD card and restart the clock. Until then it does not run, and no alarm rings.",
+    "settings_display": "Display",
+    "settings_wifi": "Wi-Fi",
+    "settings_about": "About"
   },
   "clock": {
     "no_alarm": "No alarm set",
@@ -83,5 +86,33 @@
     "not_configured": "No Wi-Fi set up (config.json).",
     "no_connection": "No connection to “{ssid}”.",
     "failed": "Wi-Fi error."
+  },
+  "settings": {
+    "sleep": "Screen off",
+    "sleep_dark": "In the dark",
+    "sleep_always": "Always",
+    "sleep_never": "Never",
+    "sleep_after": "After",
+    "seconds": "{n} s",
+    "night_pixels": "Brightness at night",
+    "percent": "{n} %",
+    "network": "Network",
+    "not_set_up": "Not set up",
+    "status": "Status",
+    "starting": "Starting …",
+    "connecting": "Connecting …",
+    "connected": "Connected",
+    "off": "Off until the next sync",
+    "failed": "Failed",
+    "ip": "IP address",
+    "signal": "Signal",
+    "dbm": "{n} dBm",
+    "sync": "Clock sync",
+    "every_hours": "Every {n} h",
+    "version": "Version",
+    "language": "Language",
+    "language_name": "English",
+    "time_zone": "Time zone",
+    "location": "Location"
   }
 }

@@ -1,7 +1,7 @@
 // The alarm clock's UI: one landscape 1280×720 window showing one page at a
 // time. Pages talk to Rust through globals (`Clock`, `AlarmList`,
-// `AlarmEditor`, `SoundPicker`, `NameEditor`); the view models are in
-// `src/app/`.
+// `AlarmEditor`, `SoundPicker`, `NameEditor`, `Settings`); the view
+// models are in `src/app/`.
 //
 // One font face only: Slint pre-renders every imported face at every pixel
 // size used in this program (ASCII plus the characters of string
@@ -17,8 +17,9 @@ import { AlarmList, AlarmListLayout, AlarmRow, AlarmListPage, ListRowPage } from
 import { AlarmEditor, AlarmPage } from "wakey/alarm_page.slint";
 import { SoundPicker, SoundRow, SoundRowKind, SoundTab, TidalView, SoundPage, SoundListLayout, SoundRowItem } from "wakey/sound_page.slint";
 import { NameEditor, NamePage } from "wakey/name_page.slint";
+import { Settings, SettingRow, SettingsTab, SettingsPage } from "wakey/settings_page.slint";
 
-export { Lang, Labels, Theme, AlarmPhase, Clock, AlarmList, AlarmListLayout, AlarmRow, AlarmEditor, SoundPicker, SoundRow, SoundRowKind, SoundTab, TidalView, SoundListLayout, NameEditor }
+export { Lang, Labels, Theme, AlarmPhase, Clock, AlarmList, AlarmListLayout, AlarmRow, AlarmEditor, SoundPicker, SoundRow, SoundRowKind, SoundTab, TidalView, SoundListLayout, NameEditor, Settings, SettingRow, SettingsTab }
 
 export enum Page {
     clock,
@@ -26,6 +27,7 @@ export enum Page {
     alarm,
     sound,
     name,
+    settings,
     // `config.json` cannot be read (the parser's message: `error-text`).
     config-error,
     // One row for the list layers, shown by a second `AppWindow` in an
@@ -69,6 +71,7 @@ export component AppWindow inherits Window {
     if root.page == Page.alarm: AlarmPage { }
     if root.page == Page.sound: SoundPage { }
     if root.page == Page.name: NamePage { }
+    if root.page == Page.settings: SettingsPage { }
     // Never visible: a change of its colour marks the whole window dirty.
     Rectangle {
         width: 100%;

@@ -526,6 +526,7 @@ fn main() {
     alarm_page_scenes(&p);
     sound_page_scenes(&p);
     name_page_scenes(&p);
+    settings_scenes(&p);
     umlaut_scenes(&p);
 }
 
@@ -582,6 +583,17 @@ fn clock_scenes(p: &Preview) {
     p.release(640.0, 652.0);
     clock.set_alarm_phase(AlarmPhase::Idle);
     p.run(500);
+    // A tap shows the cogwheel at the top right: fading in, shown, and
+    // fading out 10 s later.
+    p.press(640.0, 300.0);
+    p.release(640.0, 300.0);
+    p.run(112);
+    p.shot("0-clock-cog-fading-in");
+    p.run(400);
+    p.shot("0-clock-cog");
+    p.run(10_000);
+    p.shot("0-clock-cog-fading-out");
+    p.run(1000);
     // The sky through 21 June in Zurich (UTC times; CEST is +2 h).
     for (name, h, m, time) in [
         ("night", 23, 0, "01:00"),
@@ -864,6 +876,51 @@ fn name_page_scenes(p: &Preview) {
     editor.set_numbers(false);
     editor.set_text("Übung Ärger Öl äöü ß".into());
     p.shot("4-name-umlauts");
+}
+
+fn settings_scenes(p: &Preview) {
+    let ui = &p.ui;
+    let settings = ui.global::<Settings>();
+    let t = &p.texts.settings;
+    let rows = |rows: &[(&str, String)]| {
+        let rows: Vec<SettingRow> = rows
+            .iter()
+            .map(|(label, value)| SettingRow {
+                label: (*label).into(),
+                value: value.as_str().into(),
+            })
+            .collect();
+        ModelRc::new(VecModel::from(rows))
+    };
+    let n = |template: &str, n: &dyn Display| fill(template, &[("n", n)]);
+    settings.set_tab(SettingsTab::Display);
+    settings.set_rows(rows(&[
+        (&t.sleep, t.sleep_dark.clone()),
+        (&t.sleep_after, n(&t.seconds, &60)),
+        (&t.night_pixels, n(&t.percent, &35)),
+    ]));
+    ui.set_page(Page::Settings);
+    p.settle();
+    p.shot("5-settings");
+    settings.set_tab(SettingsTab::Wifi);
+    settings.set_rows(rows(&[
+        (&t.network, "Home network 5G".into()),
+        (&t.status, t.connected.clone()),
+        (&t.ip, "192.168.1.42".into()),
+        (&t.signal, n(&t.dbm, &-58)),
+        (&t.sync, n(&t.every_hours, &6)),
+    ]));
+    p.settle();
+    p.shot("5-settings-wifi");
+    settings.set_tab(SettingsTab::About);
+    settings.set_rows(rows(&[
+        (&t.version, "0.1.0".into()),
+        (&t.language, t.language_name.clone()),
+        (&t.time_zone, "CET-1CEST,M3.5.0,M10.5.0/3".into()),
+        (&t.location, "47.37, 8.54".into()),
+    ]));
+    p.settle();
+    p.shot("5-settings-about");
 }
 
 /// Umlauts at 40 px on the other pages: a glyph not embedded shows here.
