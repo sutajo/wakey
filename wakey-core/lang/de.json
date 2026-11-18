@@ -33,7 +33,17 @@
     "config_error_help": "Die Datei auf der Speicherkarte korrigieren und den Wecker neu starten. Bis dahin läuft er nicht, auch kein Alarm.",
     "settings_display": "Anzeige",
     "settings_wifi": "WLAN",
-    "settings_about": "Info"
+    "settings_about": "Info",
+    "settings_photos": "Fotos",
+    "photos_on": "Fotos als Hintergrund",
+    "photos_change": "Wechsel alle",
+    "settings": "Einstellungen",
+    "show_all": "Alle anzeigen",
+    "tile_now": "Jetzt",
+    "tile_preparing": "Wird vorbereitet …",
+    "tile_failed": "Nicht lesbar",
+    "tile_add": "AirDrop an „Wakey“",
+    "photos_removed": "Sie werden von der Speicherkarte gelöscht."
   },
   "clock": {
     "no_alarm": "Kein Wecker gestellt",
@@ -113,6 +123,23 @@
     "language": "Sprache",
     "language_name": "Deutsch",
     "time_zone": "Zeitzone",
-    "location": "Standort"
+    "location": "Standort",
+    "photos_count": "{n} Fotos",
+    "photos_one": "1 Foto",
+    "photos_none": "Noch keine Fotos",
+    "photos_airdrop": "JPEG-Fotos per AirDrop an „Wakey“ senden.",
+    "photos_receiving": "Empfange {name} … {percent} %",
+    "photos_preparing": "Bereite {n} Fotos vor …",
+    "photos_preparing_one": "Bereite 1 Foto vor …",
+    "photos_refused": "{name} ist kein JPEG. Auf dem iPhone: Einstellungen → Kamera → Formate → Maximale Kompatibilität.",
+    "photos_refused_other": "{name} ist weder Foto noch Klang.",
+    "photos_failed": "{n} Fotos nicht lesbar.",
+    "photos_failed_one": "1 Foto nicht lesbar.",
+    "photos_selected": "{n} von {total} ausgewählt",
+    "photos_delete_question": "{n} Fotos löschen?",
+    "photos_delete_question_one": "1 Foto löschen?",
+    "tile_receiving": "Empfange {percent} %",
+    "minutes": "{n} Min.",
+    "hours": "{n} Std."
   }
 }

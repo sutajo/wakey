@@ -105,6 +105,18 @@ pub struct Labels {
     pub settings_display: String,
     pub settings_wifi: String,
     pub settings_about: String,
+    pub settings_photos: String,
+    /// The Photos tab.
+    pub photos_on: String,
+    pub photos_change: String,
+    /// The photo grid: the way back, its tiles, the deletion's question.
+    pub settings: String,
+    pub show_all: String,
+    pub tile_now: String,
+    pub tile_preparing: String,
+    pub tile_failed: String,
+    pub tile_add: String,
+    pub photos_removed: String,
 }
 
 /// A Slint struct `$ty` with the fields of [`Labels`] (kebab-case there),
@@ -116,7 +128,9 @@ macro_rules! slint_labels {
             cancel, save, done, delete, clock, new_alarm, no_alarms, name, name_optional,
             name_hint, days, choose_a_day, sound, alarm, files, volume, fade_in, off, preview,
             stop, space, hold_to_stop, stop_hint, tidal_scan, config_error, config_error_help,
-            settings_display, settings_wifi, settings_about)
+            settings_display, settings_wifi, settings_about, settings_photos, photos_on,
+            photos_change, settings, show_all, tile_now, tile_preparing, tile_failed, tile_add,
+            photos_removed)
     };
     (@fields $ty:ident, $labels:expr; $($field:ident),*) => {{
         let labels: &$crate::lang::Labels = &$labels;
@@ -246,6 +260,30 @@ pub struct SettingsTexts {
     pub language_name: String,
     pub time_zone: String,
     pub location: String,
+    /// The Photos tab: `{n}` photos (`photos_one` for one), the note under
+    /// the controls (`{name}`, `{percent}`, `{n}`).
+    pub photos_count: String,
+    pub photos_one: String,
+    pub photos_none: String,
+    pub photos_airdrop: String,
+    pub photos_receiving: String,
+    pub photos_preparing: String,
+    pub photos_preparing_one: String,
+    /// `{name}`: a HEIC (or other photo format) the clock cannot read, with
+    /// how to send JPEG; `_other` for any other type.
+    pub photos_refused: String,
+    pub photos_refused_other: String,
+    pub photos_failed: String,
+    pub photos_failed_one: String,
+    /// The photo grid: `{n}` of `{total}` selected; the question before
+    /// deleting (`{n}`); a photo arriving (`{percent}`).
+    pub photos_selected: String,
+    pub photos_delete_question: String,
+    pub photos_delete_question_one: String,
+    pub tile_receiving: String,
+    /// The Photos tab's choices of how often the photo changes (`{n}`).
+    pub minutes: String,
+    pub hours: String,
 }
 
 impl Texts {

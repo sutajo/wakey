@@ -15,6 +15,8 @@
 //! - [`lang`]: the screen's texts per language (`lang/*.json`).
 //! - [`mix`]: sample operations for the built-in speaker (mono, mixing,
 //!   keep-alive).
+//! - [`photo`]: photos for the clock face's background (JPEG → a
+//!   screen-sized RGB565 picture).
 //! - [`resample`]: sample-rate conversion to the speaker's 48 kHz.
 //! - [`scroll`]: touch scrolling physics (drag, fling, rubber band, spring).
 //! - [`sky`]: the sun's elevation and the clock face's sky gradient.
@@ -31,6 +33,7 @@ pub mod config;
 pub mod datetime;
 pub mod lang;
 pub mod mix;
+pub mod photo;
 pub mod resample;
 pub mod scroll;
 pub mod sky;

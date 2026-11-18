@@ -33,7 +33,17 @@
     "config_error_help": "Correct the file on the SD card and restart the clock. Until then it does not run, and no alarm rings.",
     "settings_display": "Display",
     "settings_wifi": "Wi-Fi",
-    "settings_about": "About"
+    "settings_about": "About",
+    "settings_photos": "Photos",
+    "photos_on": "Photos as background",
+    "photos_change": "Change every",
+    "settings": "Settings",
+    "show_all": "Show all",
+    "tile_now": "Now",
+    "tile_preparing": "Preparing …",
+    "tile_failed": "Can’t read",
+    "tile_add": "AirDrop to “Wakey”",
+    "photos_removed": "They are deleted from the SD card."
   },
   "clock": {
     "no_alarm": "No alarm set",
@@ -113,6 +123,23 @@
     "language": "Language",
     "language_name": "English",
     "time_zone": "Time zone",
-    "location": "Location"
+    "location": "Location",
+    "photos_count": "{n} photos",
+    "photos_one": "1 photo",
+    "photos_none": "No photos yet",
+    "photos_airdrop": "Send JPEG photos by AirDrop to “Wakey”.",
+    "photos_receiving": "Receiving {name} … {percent} %",
+    "photos_preparing": "Preparing {n} photos …",
+    "photos_preparing_one": "Preparing 1 photo …",
+    "photos_refused": "{name} is not a JPEG. On the iPhone: Settings → Camera → Formats → Most Compatible.",
+    "photos_refused_other": "{name} is neither a photo nor a sound.",
+    "photos_failed": "{n} photos could not be read.",
+    "photos_failed_one": "1 photo could not be read.",
+    "photos_selected": "{n} of {total} selected",
+    "photos_delete_question": "Delete {n} photos?",
+    "photos_delete_question_one": "Delete 1 photo?",
+    "tile_receiving": "Receiving {percent} %",
+    "minutes": "{n} min",
+    "hours": "{n} h"
   }
 }

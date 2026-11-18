@@ -178,13 +178,38 @@ fn encode(kind: u8, payload: &[u8]) -> Vec<u8> {
 /// MP3, AAC/ALAC in .m4a, ADTS .aac).
 pub const SOUND_EXTENSIONS: [&str; 8] = ["wav", "aif", "aiff", "aifc", "flac", "m4a", "mp3", "aac"];
 
+/// What a received file is, by its name's extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// For the alarms (`sounds/`).
+    Sound,
+    /// For the clock face's background (`images/`, [`crate::photo`]).
+    Photo,
+}
+
+/// The kind of a file named `name`, `None` for one the clock does not use.
+pub fn kind(name: &str) -> Option<Kind> {
+    kind_of_ext(&name.rsplit_once('.')?.1.to_ascii_lowercase())
+}
+
+/// The kind of a lower-case extension.
+fn kind_of_ext(ext: &str) -> Option<Kind> {
+    if SOUND_EXTENSIONS.contains(&ext) {
+        Some(Kind::Sound)
+    } else if crate::photo::EXTENSIONS.contains(&ext) {
+        Some(Kind::Photo)
+    } else {
+        None
+    }
+}
+
 /// The name to store a received file under, or `None` to skip it:
 /// AppleDouble companions (`._x`), hidden files and types the clock cannot
-/// play. Keeps the last path component in composed form (NFC: iOS sends
+/// use (neither a sound nor a photo, [`kind`]). Keeps the last path component in composed form (NFC: iOS sends
 /// "ö" as "o" and a combining diaeresis, which the clock's fonts do not
 /// draw as one letter), replaces characters FAT does not allow and control
 /// characters, and shortens the stem to 100 bytes.
-pub fn sound_name(received: &str) -> Option<String> {
+pub fn stored_name(received: &str) -> Option<String> {
     let received = nfc(received);
     let base = received
         .rsplit(['/', '\\'])
@@ -206,9 +231,7 @@ pub fn sound_name(received: &str) -> Option<String> {
         .collect();
     let (stem, ext) = cleaned.rsplit_once('.')?;
     let ext = ext.to_ascii_lowercase();
-    if !SOUND_EXTENSIONS.contains(&ext.as_str()) {
-        return None;
-    }
+    kind_of_ext(&ext)?;
     let mut cut = stem.len().min(100);
     while !stem.is_char_boundary(cut) {
         cut -= 1;
@@ -240,18 +263,19 @@ pub fn unique_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
         .expect("some number is free")
 }
 
-/// Where received files go. Names are final names (as [`sound_name`]); the
-/// store keeps a file as a part until [`Store::commit`].
+/// Where received files go. Names are final names (as [`stored_name`],
+/// whose [`kind`] says which folder); the store keeps a file as a part until
+/// [`Store::commit`].
 pub trait Store {
     type File;
-    /// True if a sound file of this name exists (or is being received).
+    /// True if a file of this name exists (or is being received).
     fn exists(&self, name: &str) -> bool;
     /// Starts the part file for `name`.
     fn create(&mut self, name: &str, size: u32) -> io::Result<Self::File>;
     fn write(&mut self, file: &mut Self::File, bytes: &[u8]) -> io::Result<()>;
     /// Closes the part file.
     fn close(&mut self, file: Self::File) -> io::Result<()>;
-    /// Makes the closed part file `name` the sound file.
+    /// Makes the closed part file `name` the file.
     fn commit(&mut self, name: &str) -> io::Result<()>;
     /// Deletes the part file of `name`.
     fn discard(&mut self, name: &str);
@@ -275,14 +299,19 @@ pub enum Event {
     /// A file is being received (also on each data frame).
     Progress(Progress),
     /// A transfer ended; the files kept (their names), and why not all.
+    /// `refused`: files of a type the clock does not use (a HEIC photo, a
+    /// PDF), by their names as received; companions and hidden files are
+    /// not counted.
     Finished {
         kept: Vec<String>,
         error: Option<String>,
+        refused: Vec<String>,
     },
 }
 
 struct Current<F> {
-    /// `None`: skipped (not a sound, or the part could not be created).
+    /// `None`: skipped (not a sound or photo, or the part could not be
+    /// created).
     file: Option<(String, F)>,
     progress: Progress,
 }
@@ -299,6 +328,8 @@ pub struct Receiver<S: Store> {
     error: Option<String>,
     /// Between a transfer's first `Begin` and its `Done`.
     in_transfer: bool,
+    /// Files of this transfer of a type not used.
+    refused: Vec<String>,
 }
 
 impl<S: Store> Receiver<S> {
@@ -309,6 +340,7 @@ impl<S: Store> Receiver<S> {
             done: Vec::new(),
             error: None,
             in_transfer: false,
+            refused: Vec::new(),
         }
     }
 
@@ -351,6 +383,7 @@ impl<S: Store> Receiver<S> {
         }
         self.error = None;
         self.in_transfer = false;
+        self.refused.clear();
     }
 
     pub fn frame(&mut self, frame: Frame) -> Event {
@@ -366,9 +399,15 @@ impl<S: Store> Receiver<S> {
                     // Stray data before it is not part of this transfer.
                     self.in_transfer = true;
                     self.error = None;
+                    self.refused.clear();
                 }
                 self.close_current();
-                let file = sound_name(&name).and_then(|name| {
+                let stored = stored_name(&name);
+                let base = nfc(name.rsplit(['/', '\\']).next().unwrap_or(&name).trim());
+                if stored.is_none() && !base.is_empty() && !base.starts_with('.') {
+                    self.refused.push(base);
+                }
+                let file = stored.and_then(|name| {
                     let name = unique_name(&name, |candidate| {
                         self.store.exists(candidate) || self.done.iter().any(|d| d == candidate)
                     });
@@ -457,7 +496,11 @@ impl<S: Store> Receiver<S> {
                         }
                     }
                 }
-                Event::Finished { kept, error }
+                Event::Finished {
+                    kept,
+                    error,
+                    refused: std::mem::take(&mut self.refused),
+                }
             }
         }
     }
@@ -506,26 +549,30 @@ mod tests {
     }
 
     #[test]
-    fn sound_names() {
+    fn stored_names() {
         assert_eq!(
-            sound_name("Tintenfischsong.m4a").as_deref(),
+            stored_name("Tintenfischsong.m4a").as_deref(),
             Some("Tintenfischsong.m4a")
         );
-        assert_eq!(sound_name("._Tintenfischsong.m4a"), None);
-        assert_eq!(sound_name("Foto.HEIC"), None);
+        assert_eq!(stored_name("._Tintenfischsong.m4a"), None);
+        assert_eq!(stored_name("Foto.HEIC"), None);
+        assert_eq!(stored_name("IMG_0001.JPG").as_deref(), Some("IMG_0001.jpg"));
+        assert_eq!(kind("IMG_0001.jpeg"), Some(Kind::Photo));
+        assert_eq!(kind("a.flac"), Some(Kind::Sound));
+        assert_eq!(kind("a.pdf"), None);
         assert_eq!(
-            sound_name("dir/Weck: mich?.MP3").as_deref(),
+            stored_name("dir/Weck: mich?.MP3").as_deref(),
             Some("Weck_ mich_.mp3")
         );
-        assert_eq!(sound_name("noext"), None);
-        assert_eq!(sound_name(" a .wav ").as_deref(), Some("a.wav"));
+        assert_eq!(stored_name("noext"), None);
+        assert_eq!(stored_name(" a .wav ").as_deref(), Some("a.wav"));
         // NFD from iOS → NFC.
         assert_eq!(
-            sound_name("Schneeglo\u{308}ckchen.m4a").as_deref(),
+            stored_name("Schneeglo\u{308}ckchen.m4a").as_deref(),
             Some("Schneegl\u{f6}ckchen.m4a")
         );
         let long = format!("{}.wav", "ä".repeat(80));
-        let n = sound_name(&long).unwrap();
+        let n = stored_name(&long).unwrap();
         assert!(n.len() <= 104 && n.ends_with(".wav"), "{n}");
     }
 
@@ -611,7 +658,8 @@ mod tests {
             ev,
             Event::Finished {
                 kept: vec!["a.m4a".into()],
-                error: None
+                error: None,
+                refused: vec![]
             }
         );
         assert_eq!(rx.store.files.get("a.m4a").unwrap(), b"abcd");
@@ -622,7 +670,8 @@ mod tests {
             ev,
             Event::Finished {
                 kept: vec!["a 2.m4a".into()],
-                error: None
+                error: None,
+                refused: vec![]
             }
         );
     }
@@ -635,7 +684,8 @@ mod tests {
             ev,
             Event::Finished {
                 kept: vec![],
-                error: Some("bad record".into())
+                error: Some("bad record".into()),
+                refused: vec![]
             }
         );
         assert!(rx.store.files.is_empty() && rx.store.parts.is_empty());
@@ -647,7 +697,7 @@ mod tests {
         rx.frame(data(0, b"ab"));
         rx.frame(data(3, b"d")); // a frame was lost
         rx.frame(Frame::End { complete: true });
-        let Event::Finished { kept, error } = rx.frame(Frame::Done {
+        let Event::Finished { kept, error, .. } = rx.frame(Frame::Done {
             ok: true,
             why: "ok".into(),
         }) else {
@@ -679,7 +729,8 @@ mod tests {
             ev,
             Event::Finished {
                 kept: vec![],
-                error: Some("a.m4a: incomplete".into())
+                error: Some("a.m4a: incomplete".into()),
+                refused: vec![]
             }
         );
 
@@ -688,7 +739,7 @@ mod tests {
             name: "c.m4a".into(),
         });
         rx.frame(data(0, b"ab"));
-        let Event::Finished { kept, error } = rx.frame(Frame::Done {
+        let Event::Finished { kept, error, .. } = rx.frame(Frame::Done {
             ok: true,
             why: "ok".into(),
         }) else {
@@ -704,11 +755,36 @@ mod tests {
             commit_fails: true,
             ..Mem::default()
         });
-        let Event::Finished { kept, error } = transfer(&mut rx, true) else {
+        let Event::Finished { kept, error, .. } = transfer(&mut rx, true) else {
             panic!()
         };
         assert!(kept.is_empty() && error.unwrap().contains("a.m4a"));
         assert!(rx.store.files.is_empty() && rx.store.parts.is_empty());
+    }
+
+    #[test]
+    fn photos_are_kept_and_unusable_types_reported() {
+        let mut rx = Receiver::new(Mem::default());
+        for name in ["IMG_1.JPG", "IMG_2.HEIC", "._IMG_1.JPG"] {
+            rx.frame(Frame::Begin {
+                size: 2,
+                name: name.into(),
+            });
+            rx.frame(data(0, b"ab"));
+            rx.frame(Frame::End { complete: true });
+        }
+        let ev = rx.frame(Frame::Done {
+            ok: true,
+            why: "ok".into(),
+        });
+        assert_eq!(
+            ev,
+            Event::Finished {
+                kept: vec!["IMG_1.jpg".into()],
+                error: None,
+                refused: vec!["IMG_2.HEIC".into()]
+            }
+        );
     }
 
     #[test]
@@ -720,7 +796,8 @@ mod tests {
             ev,
             Event::Finished {
                 kept: vec!["a.m4a".into()],
-                error: None
+                error: None,
+                refused: vec![]
             }
         );
     }

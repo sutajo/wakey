@@ -14,6 +14,7 @@
 //!   "ringing": { "snooze_min": 9, "max_snoozes": 3, "ring_timeout_min": 10 },
 //!   "display": { "night_pixels_percent": 35 },
 //!   "power": { "sleep_after_s": 60, "sleep_when": "dark" },
+//!   "background": { "photos": false, "change_min": 5 },
 //!   "tidal": { "client_id": "…", "client_secret": "…", "playlist": "Wakey" }
 //! }
 //! ```
@@ -49,6 +50,7 @@ pub struct Config {
     pub ringing: RingConfig,
     pub display: DisplayConfig,
     pub power: PowerConfig,
+    pub background: BackgroundConfig,
     pub tidal: TidalConfig,
 }
 
@@ -64,6 +66,7 @@ impl Default for Config {
             ringing: RingConfig::default(),
             display: DisplayConfig::default(),
             power: PowerConfig::default(),
+            background: BackgroundConfig::default(),
             tidal: TidalConfig::default(),
         }
     }
@@ -117,6 +120,32 @@ impl PowerConfig {
         if self.sleep_when == SleepWhen::Unknown {
             self.sleep_when = SleepWhen::Dark;
         }
+    }
+}
+
+/// The `background` section: the clock face's background, the sky or the
+/// photos in `images/` on the card (set on the settings page).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackgroundConfig {
+    /// The photos instead of the sky (the sky while there are none).
+    pub photos: bool,
+    /// Minutes each photo is shown (1–1440).
+    pub change_min: u16,
+}
+
+impl Default for BackgroundConfig {
+    fn default() -> Self {
+        Self {
+            photos: false,
+            change_min: 5,
+        }
+    }
+}
+
+impl BackgroundConfig {
+    fn sanitize(&mut self) {
+        self.change_min = self.change_min.clamp(1, 1440);
     }
 }
 
@@ -207,6 +236,7 @@ impl Config {
         c.sync_interval_h = c.sync_interval_h.clamp(1, 168);
         c.display.sanitize();
         c.power.sanitize();
+        c.background.sanitize();
         Ok(c)
     }
 
@@ -241,6 +271,14 @@ impl Config {
     pub fn with_alarms(json: Option<&str>, alarms: &[AlarmConfig]) -> String {
         let mut value = object_or_default(json);
         value["alarms"] = serde_json::to_value(alarms).expect("alarms JSON");
+        pretty(&value)
+    }
+
+    /// `json` with the `background` section replaced, the rest of the file
+    /// kept (as [`Self::with_alarms`]).
+    pub fn with_background(json: Option<&str>, background: &BackgroundConfig) -> String {
+        let mut value = object_or_default(json);
+        value["background"] = serde_json::to_value(background).expect("background JSON");
         pretty(&value)
     }
 
@@ -481,6 +519,20 @@ mod tests {
                 alarms
             );
         }
+    }
+
+    #[test]
+    fn background_written_into_the_file() {
+        let background = BackgroundConfig {
+            photos: true,
+            change_min: 15,
+        };
+        let out = Config::with_background(Some(FILE), &background);
+        let c = Config::parse(&out).unwrap();
+        assert_eq!(c.background, background);
+        assert_eq!(c.wifi.unwrap().ssid, "Netz");
+        let c = Config::parse(r#"{ "background": { "change_min": 0 } }"#).unwrap();
+        assert_eq!((c.background.photos, c.background.change_min), (false, 1));
     }
 
     #[test]
