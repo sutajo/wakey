@@ -37,3 +37,8 @@ zune-core = { version = "0.5.3", default-features = false, features = ["std"] }
 
 [lints.rust]
 unsafe_code = "forbid"
+
+# zune-jpeg with `decode_rows` (a band of lines at a time: `photo`), as the
+# firmware builds it.
+[patch.crates-io]
+zune-jpeg = { path = "../firmware/vendor/zune-jpeg" }

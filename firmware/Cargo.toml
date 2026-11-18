@@ -119,3 +119,6 @@ i-slint-core = { path = "vendor/i-slint-core" }
 # connection, TLS session tickets; the embassy time driver's overflow after
 # 24 h of uptime.
 esp-idf-svc = { path = "vendor/esp-idf-svc" }
+# JPEG decoding a band of lines at a time (`decode_rows`): photos for the
+# clock face in a few hundred KB.
+zune-jpeg = { path = "vendor/zune-jpeg" }

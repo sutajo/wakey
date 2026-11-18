@@ -23,3 +23,4 @@ slint-build = "1.18.1"
 [patch.crates-io]
 i-slint-renderer-software = { path = "../../firmware/vendor/i-slint-renderer-software" }
 i-slint-core = { path = "../../firmware/vendor/i-slint-core" }
+zune-jpeg = { path = "../../firmware/vendor/zune-jpeg" }
