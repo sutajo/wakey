@@ -24,7 +24,7 @@ cargo build --release --bins             # build only
 
 Host tests of the pure logic: `cd ../wakey-core && cargo test`.
 
-Before committing: `cargo fmt`, `cargo clippy --release --bins` (also with `--features ui-bench,sky-demo,debug-overlay,sleep-cycle-test,task-stats` when feature-gated code changed; and `cargo clippy --all-targets` in `wakey-core`), and the programs you touched run on the device. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+Before committing: `cargo fmt`, `cargo clippy --release --bins` (also with `--features ui-bench,sky-demo,photo-demo,debug-overlay,sleep-cycle-test,task-stats` when feature-gated code changed; and `cargo clippy --all-targets` in `wakey-core`), and the programs you touched run on the device. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## SD card
 
@@ -47,6 +47,8 @@ src/
 │  │                   tidal.rs (TIDAL tab), airdrop.rs (Files tab's AirDrop rows),
 │  │                   rows.rs (rows for the list layer)
 │  ├─ name_page.rs     name keyboard view model
+│  ├─ background.rs    the clock face's background: sky or photos, changes and fades
+│  ├─ photo_page.rs    photo grid view model (select, delete), its rows for the list layer
 │  ├─ settings_page.rs settings page view model (tabs, read-only rows)
 │  ├─ clock_screen.rs  clock page view model (time, date, sky, alarm, missing speaker/network)
 │  ├─ power.rs         when the display sleeps and wakes, USB-A power
@@ -59,6 +61,7 @@ src/
 │  │                   mod.rs (ring, scrolling, touch), swipe.rs, corners.rs, shared.rs, timing.rs
 │  ├─ input.rs         touch thread → landscape pointer events
 │  ├─ transition.rs    page slides by 2D-DMA
+│  ├─ backdrop.rs      a picture behind the UI (the clock face's photo) in the list ring
 │  ├─ power.rs         display sleep request to the render loop
 │  ├─ dim.rs           night dimming of the pixels
 │  ├─ stats.rs         frame statistics, free memory
@@ -97,11 +100,12 @@ src/
 │  ├─ dma2d.rs         2D-DMA rectangle copies (pictures, blits)
 │  └─ cache.rs         cache write-back / invalidate for DMA buffers
 ├─ runtime.rs          Thread helper (core, priority, PSRAM stack), Embassy executor on its own task
+├─ photos.rs           photos in images/ on the card, converted for the clock face (thread)
 ├─ psram.rs            cache-line aligned PSRAM buffers for DMA
 ├─ taskstats.rs        CPU time per task (feature task-stats)
 └─ bin/                wakey, ui_bench
 ui/                    wakey.slint (window) + wakey/ (pages, theme, wheel, lang), ui_bench.slint, fonts (Inter, OFL)
-vendor/                patched Slint, esp-idf-svc and ESP-IDF's esp_lcd (see vendor/README.md)
+vendor/                patched Slint, esp-idf-svc, zune-jpeg and ESP-IDF's esp_lcd (see vendor/README.md)
 c6/                    the C6's images and their sources (see c6/README.md)
 scripts/               flash.sh (cargo runner)
 sdkconfig.defaults     ESP-IDF configuration (commented)
@@ -114,6 +118,7 @@ partitions.csv         flash layout
 | --- | --- |
 | `ui-bench` | Scripted touch gestures after boot and a per-frame trace in the log (below) |
 | `sky-demo` | The clock's sky runs through today in one minute, over and over |
+| `photo-demo` | Photos without AirDrop: puts the JPEGs named by `WAKEY_PHOTO_DEMO_A` and `_B` at build time (default: a small test image) into `images/` as "demo <file name>" and turns the photos on, changing every minute; they stay on the card (delete them on the photo grid: Photos tab, "Show all") |
 | `debug-overlay` | A box at the top left of every page: pixel dimming, backlight level, light reading (day/night), and when the display sleeps or why not |
 | `sleep-cycle-test` | The display sleeps and wakes every 8 s regardless of the conditions; the free memory is logged around each link rebuild |
 | `task-stats` | CPU time per task every 5 s |
@@ -126,11 +131,13 @@ Flash a build without the feature afterwards.
 
 **Add a text or a language.** A text is a key in every file of `../wakey-core/lang/` and a field of `wakey_core::lang::Texts`: under `labels` (and in `ui/wakey/lang.slint` and the `slint_labels!` list) if a page shows it as it is, else a template that a view model fills with `lang::fill`. A language is a new file with the same keys, a `Language` variant and a line in the README; its characters outside ASCII must be in the glyph list in `ui/wakey.slint`. `cargo test` in `wakey-core` checks all of that; `tools/ui-preview --language=<code>` shows the pages.
 
-**Look at the pages without the device.** `cd tools/ui-preview && cargo run --release -- [--by-line] [--language=de] [dir] [scene …]` renders every scene (sample data, some with simulated drags), or the named ones (a trailing `*` matches a prefix), to `dir` (default `target/ui-preview`) as PNGs and prints the render time per scene. Same `.slint` files, same Slint and renderer; `--by-line` renders line by line as the firmware does. It also checks that the alarm list's rows look exactly like the list layer's rendering of them (panics otherwise). Timing on the device is a different matter (~50 times slower).
+**Look at the pages without the device.** `cd tools/ui-preview && cargo run --release -- [--by-line] [--language=de] [--photo=x.jpg] [dir] [scene …]` renders every scene (sample data, some with simulated drags), or the named ones (a trailing `*` matches a prefix), to `dir` (default `target/ui-preview`) as PNGs and prints the render time per scene. Same `.slint` files, same Slint and renderer; `--by-line` renders line by line as the firmware does. It also checks that the alarm list's rows look exactly like the list layer's rendering of them (panics otherwise). Timing on the device is a different matter (~50 times slower).
 
 **Watch the sky through a day.** `cargo run --release --bin wakey --features sky-demo`: the clock's sky (`wakey_core::sky`) runs through today in one minute, stepping every 200 ms; the bottom line shows that time of day and the sun's elevation instead of the next alarm.
 
-**Measure the UI on the device.** `cargo run --release --bin wakey --features ui-bench`: ten seconds after boot a scripted run (`app/bench.rs`) opens the alarm list, holds a row (the first press), flings the list, stops a fling with a tap (must not open the alarm), presses, swipes a row (short of deleting: it springs back), toggles a switch twice (saved, ends as it began), turns the minute wheel of an alarm and goes back, and every frame is logged (`ui/trace.rs`): `frame … ms, gap … ms, dirty (x, y, w, h), … Mcycles, … Minstr`, each step announced as `bench: <step>`. The list needs more alarms than fit the screen for the scroll steps. Cycles per instruction near 1.3 mean the work itself is the cost; near 5, memory stalls (see the internal RAM entry in `docs/pitfalls.md`).
+**Measure the UI on the device.** `cargo run --release --bin wakey --features ui-bench`: ten seconds after boot a scripted run (`app/bench.rs`) taps the clock face, opens the settings by the cogwheel and their Photos tab (AirDrop starts), opens the photo grid, selects a photo, asks to delete it and cancels, scrolls the grid down and back, goes back to the settings and to the clock, opens the alarm list, holds a row (the first press), flings the list, stops a fling with a tap (must not open the alarm), presses, swipes a row (short of deleting: it springs back), toggles a switch twice (saved, ends as it began), turns the minute wheel of an alarm and goes back, and every frame is logged (`ui/trace.rs`): `frame … ms, gap … ms, dirty (x, y, w, h), … Mcycles, … Minstr`, each step announced as `bench: <step>`. The list needs more alarms than fit the screen for the scroll steps. Cycles per instruction near 1.3 mean the work itself is the cost; near 5, memory stalls (see the internal RAM entry in `docs/pitfalls.md`).
+
+**Try photos without an iPhone.** `WAKEY_PHOTO_DEMO_A=a.jpg WAKEY_PHOTO_DEMO_B=b.jpg cargo run --release --bin wakey --features photo-demo` (JPEGs a few hundred KB small: they are in the image, so in PSRAM). The log shows the conversions (`photos: … converted in … ms`), the loads (`backdrop: … loaded in … ms`) and the changes (`background: next photo …`). The demo build has ~480 KB less PSRAM, so a 12 MP photo may wait for the first Wi-Fi session to end before it converts. `tools/ui-preview --photo=x.jpg` shows a photo behind the clock face on the host.
 
 **Measure performance.** Frame statistics are logged once per second (`slint/ppa: 66.1 fps (panel 66.1 Hz), render avg …`), with free internal, DMA and PSRAM memory and the largest DMA and PSRAM blocks. A Slint render over 35 ms logs its dirty rectangles (`slint: slow frame …`). `--features task-stats` logs CPU time per task.
 

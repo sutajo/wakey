@@ -90,6 +90,8 @@ The clock shows the time and syncs it over Wi-Fi within a minute. On this first 
 | stop an alarm | Hold the button at the bottom of the screen for 1.5 seconds. |
 | wake the display | Tap it. |
 | see the settings | Tap the clock face: a cogwheel shows at the top right for 10 seconds. Tap it. |
+| use your photos as the background | In the settings, open "Photos", switch "Photos as background" on and choose how often they change. While the tab is open, send JPEG photos by AirDrop to "Wakey" (or copy them to `images/` on the card). |
+| delete photos | On the Photos tab tap "Show all", tap the photos to delete, then "Delete". |
 
 A page left alone goes back to the clock after a minute. The clock face shows a small symbol when no USB speaker is connected (alarms then ring on the built-in speaker) or when there is no network.
 
