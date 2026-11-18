@@ -1,18 +1,22 @@
 //! Scripted touch gestures for measuring the UI on the device (feature
-//! `ui-bench`). Ten seconds after boot it opens the alarm list from the
-//! clock page, holds a row (the first press must repaint only that row,
-//! twice: no slide), flings the list, stops a fling with a tap (must not
-//! open the alarm), flings back, presses, swipes a row (it springs back),
-//! toggles a switch twice (saved; the state ends as it began), turns the
-//! minute wheel of an alarm (clicks) and goes back, with the per-frame
-//! trace (`ui::trace`) on. The gestures go through the touch queue like
-//! real ones. Each step is logged as `bench: <step>`; the frames after it
-//! belong to that step.
+//! `ui-bench`). Ten seconds after boot it taps the clock face for the
+//! cogwheel, opens the settings, shows the Photos tab (AirDrop starts),
+//! opens the photo grid, selects the first photo, asks to delete it and
+//! cancels (nothing is deleted), and goes back. Then it opens the alarm list from the clock page, holds a row
+//! (the first press must repaint only that row, twice: no slide), flings
+//! the list, stops a fling with a tap (must not open the alarm), flings
+//! back, presses, swipes a row (it springs back), toggles a switch twice
+//! (saved; the state ends as it began), turns the minute wheel of an alarm
+//! (clicks) and goes back, with the per-frame trace (`ui::trace`) on. The
+//! gestures go through the touch queue like real ones. Each step is logged
+//! as `bench: <step>`; the frames after it belong to that step.
 //!
 //! The positions follow the layouts in `ui/wakey/clock_page.slint`,
-//! `ui/wakey/alarm_list.slint` and `ui/wakey/alarm_page.slint`. The list
-//! needs at least two alarms, and more than fit the screen (four) for the
-//! scroll steps: a list that fits does not scroll.
+//! `ui/wakey/settings_page.slint`, `ui/wakey/alarm_list.slint` and
+//! `ui/wakey/alarm_page.slint`. The list needs at least two alarms, and
+//! more than fit the screen (four) for the scroll steps: a list that fits
+//! does not scroll (the tap meant to stop a fling then opens an alarm, and
+//! the steps after it land on other pages).
 
 use crate::ui::input::{EVENTS, Phase, TouchEvent};
 use crate::ui::trace;
@@ -31,6 +35,19 @@ const LOWER_LIST: (f32, f32) = (640.0, 600.0);
 /// The alarm page's minute wheel, and "Cancel".
 const MINUTE_WHEEL: (f32, f32) = (420.0, 450.0);
 const ALARM_CANCEL: (f32, f32) = (140.0, 64.0);
+/// Anywhere on the clock face (shows the cogwheel), the cogwheel, the
+/// settings' Photos tab and "‹ Clock" there.
+const CLOCK_FACE: (f32, f32) = (640.0, 300.0);
+const COGWHEEL: (f32, f32) = (1210.0, 68.0);
+const PHOTOS_TAB: (f32, f32) = (200.0, 376.0);
+const SETTINGS_BACK: (f32, f32) = (140.0, 64.0);
+/// The Photos tab's "Show all"; in the photo grid the first tile, "Delete",
+/// the question's "Cancel" and "‹ Settings".
+const SHOW_ALL: (f32, f32) = (1100.0, 538.0);
+const FIRST_TILE: (f32, f32) = (181.0, 212.0);
+const GRID_DELETE: (f32, f32) = (1126.0, 64.0);
+const QUESTION_CANCEL: (f32, f32) = (479.0, 436.0);
+const GRID_BACK: (f32, f32) = (140.0, 64.0);
 
 async fn send(phase: Phase, (x, y): (f32, f32)) {
     let at = Instant::now();
@@ -78,7 +95,34 @@ pub async fn run() {
     Timer::after_secs(10).await;
     trace::ENABLED.store(true, Relaxed);
 
-    step("open list", 0).await;
+    step("cogwheel", 0).await;
+    tap(CLOCK_FACE).await;
+    step("settings", 800).await;
+    tap(COGWHEEL).await;
+    step("photos tab", 1500).await;
+    tap(PHOTOS_TAB).await;
+    // AirDrop takes ~6 s to be ready.
+    step("photo grid", 10_000).await;
+    tap(SHOW_ALL).await;
+    // Selects the first photo, asks to delete it and cancels: nothing is
+    // deleted.
+    step("select a photo", 2000).await;
+    tap(FIRST_TILE).await;
+    step("delete", 1500).await;
+    tap(GRID_DELETE).await;
+    step("cancel", 1500).await;
+    tap(QUESTION_CANCEL).await;
+    // Scrolls the grid (more photos than fit) down and back.
+    step("scroll grid", 1500).await;
+    drag((640.0, 600.0), (0.0, -400.0), 15).await;
+    step("scroll grid back", 3000).await;
+    drag((640.0, 200.0), (0.0, 400.0), 15).await;
+    step("back to settings", 3000).await;
+    tap(GRID_BACK).await;
+    step("back from settings", 1500).await;
+    tap(SETTINGS_BACK).await;
+
+    step("open list", 3000).await;
     tap(CLOCK_ALARM_LINE).await;
     // As "press" below, but the first touch on the fresh page.
     step("first press", 1500).await;

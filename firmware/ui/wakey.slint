@@ -1,7 +1,7 @@
 // The alarm clock's UI: one landscape 1280×720 window showing one page at a
 // time. Pages talk to Rust through globals (`Clock`, `AlarmList`,
-// `AlarmEditor`, `SoundPicker`, `NameEditor`, `Settings`); the view
-// models are in `src/app/`.
+// `AlarmEditor`, `SoundPicker`, `NameEditor`, `Settings`, `PhotoGrid`);
+// the view models are in `src/app/`.
 //
 // One font face only: Slint pre-renders every imported face at every pixel
 // size used in this program (ASCII plus the characters of string
@@ -18,8 +18,9 @@ import { AlarmEditor, AlarmPage } from "wakey/alarm_page.slint";
 import { SoundPicker, SoundRow, SoundRowKind, SoundTab, TidalView, SoundPage, SoundListLayout, SoundRowItem } from "wakey/sound_page.slint";
 import { NameEditor, NamePage } from "wakey/name_page.slint";
 import { Settings, SettingRow, SettingsTab, SettingsPage } from "wakey/settings_page.slint";
+import { PhotoGrid, PhotoGridLayout, PhotoTile, PhotoTileKind, PhotosPage, PhotoRowItem } from "wakey/photo_page.slint";
 
-export { Lang, Labels, Theme, AlarmPhase, Clock, AlarmList, AlarmListLayout, AlarmRow, AlarmEditor, SoundPicker, SoundRow, SoundRowKind, SoundTab, TidalView, SoundListLayout, NameEditor, Settings, SettingRow, SettingsTab }
+export { Lang, Labels, Theme, AlarmPhase, Clock, AlarmList, AlarmListLayout, AlarmRow, AlarmEditor, SoundPicker, SoundRow, SoundRowKind, SoundTab, TidalView, SoundListLayout, NameEditor, Settings, SettingRow, SettingsTab, PhotoGrid, PhotoGridLayout, PhotoTile, PhotoTileKind }
 
 export enum Page {
     clock,
@@ -28,6 +29,8 @@ export enum Page {
     sound,
     name,
     settings,
+    // The photo grid (from the settings' Photos tab).
+    photos,
     // `config.json` cannot be read (the parser's message: `error-text`).
     config-error,
     // One row for the list layers, shown by a second `AppWindow` in an
@@ -35,12 +38,15 @@ export enum Page {
     // own would embed every font again.
     alarm-list-row,
     sound-list-row,
+    photo-list-row,
 }
 
 export component AppWindow inherits Window {
     width: 1280px;
     height: 720px;
-    background: Theme.background;
+    // Transparent while the clock face shows a photo: the firmware draws
+    // it into each line before Slint (`ui::backdrop`).
+    background: root.page == Page.clock && Clock.sky-alpha < 1 ? transparent : Theme.background;
     default-font-family: "Inter 24pt Medium";
 
     in-out property <Page> page;
@@ -54,6 +60,7 @@ export component AppWindow inherits Window {
     in property <SoundRow> sound-row;
     in property <SoundTab> sound-row-tab;
     in property <int> sound-row-ms;
+    in property <[PhotoTile]> photo-row;
     in property <string> error-text;
     // Debug overlay (cargo feature `debug-overlay`): shown when not empty.
     in property <string> debug-text;
@@ -63,8 +70,8 @@ export component AppWindow inherits Window {
     // names; a test in `wakey-core/src/lang.rs` checks the languages
     // against this list), among them typographic quotes and accented letters for
     // titles from TIDAL ("Can’t"): a glyph not embedded draws as a blob.
-    Text { visible: false; text: "ÄÖÜäöüßéèàç…·×–„“’‘‚”—«»‹›¡¿ÀÁÂÃÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕØÙÚÛÝàáâãåæêëìíîïñòóôõøùúûýÿœŒšŠžŽłŁ"; font-size: 30px; }
-    Text { visible: false; text: "ÄÖÜäöüßéèàç…·×–„“’‘‚”—«»‹›¡¿ÀÁÂÃÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕØÙÚÛÝàáâãåæêëìíîïñòóôõøùúûýÿœŒšŠžŽłŁ"; font-size: 40px; }
+    Text { visible: false; text: "ÄÖÜäöüßéèàç…·×–„“’‘‚”—«»‹›¡¿ÀÁÂÃÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕØÙÚÛÝàáâãåæêëìíîïñòóôõøùúûýÿœŒšŠžŽłŁ→"; font-size: 30px; }
+    Text { visible: false; text: "ÄÖÜäöüßéèàç…·×–„“’‘‚”—«»‹›¡¿ÀÁÂÃÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕØÙÚÛÝàáâãåæêëìíîïñòóôõøùúûýÿœŒšŠžŽłŁ→"; font-size: 40px; }
 
     if root.page == Page.clock: ClockPage { }
     if root.page == Page.alarm-list: AlarmListPage { }
@@ -72,6 +79,7 @@ export component AppWindow inherits Window {
     if root.page == Page.sound: SoundPage { }
     if root.page == Page.name: NamePage { }
     if root.page == Page.settings: SettingsPage { }
+    if root.page == Page.photos: PhotosPage { }
     // Never visible: a change of its colour marks the whole window dirty.
     Rectangle {
         width: 100%;
@@ -123,6 +131,11 @@ export component AppWindow inherits Window {
             color: Theme.text;
             wrap: word-wrap;
         }
+    }
+    if root.page == Page.photo-list-row: PhotoRowItem {
+        x: 0;
+        y: 0;
+        tiles: root.photo-row;
     }
     if root.page == Page.alarm-list-row: ListRowPage {
         x: 0;

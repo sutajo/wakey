@@ -78,6 +78,7 @@ pub fn layer(window: &AppWindow, shared: Rc<Buffers>) -> ListLayer<SoundRows> {
             corner_radius(window),
             rgb565(window.global::<Theme>().get_background()),
         )),
+        frames: None,
     };
     let row_window = platform::offscreen_window(layout.width as u32, layout.row_h as u32);
     let view = crate::app::new_window();

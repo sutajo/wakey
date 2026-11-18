@@ -122,6 +122,7 @@ pub fn layer(window: &AppWindow) -> ListLayer<Rows> {
         swipe: true,
         row_radius: px(l.get_row_radius()),
         corners: None,
+        frames: None,
     };
     let row_window = platform::offscreen_window(layout.width as u32, layout.row_h as u32);
     let view = super::new_window();

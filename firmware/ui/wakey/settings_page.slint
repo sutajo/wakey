@@ -1,10 +1,13 @@
 // The settings: tabs on the left, the chosen tab's settings on the right,
 // one row each (a name and its value). Opened by the cogwheel on the clock
-// page, it slides in from the right; "‹ Clock" goes back.
+// page, it slides in from the right; "‹ Clock" goes back. The Photos tab
+// has controls instead: photos as the clock face's background (on/off, how
+// often they change), how many there are, and AirDrop to send more.
 //
 // ┌ ‹ Clock ──────────────────────────────────────────────┐
 // │ (Display)   │ Screen off                 In the dark  │
 // │  Wi-Fi      │ After                             60 s  │
+// │  Photos     │                                         │
 // │  About      │ Brightness at night               35 %  │
 // └───────────────────────────────────────────────────────┘
 //
@@ -12,9 +15,9 @@
 // page only draws them.
 
 import { Lang } from "lang.slint";
-import { Theme, BackButton } from "theme.slint";
+import { Theme, BackButton, Icon, IconKind, Pills, Switch } from "theme.slint";
 
-export enum SettingsTab { display, wifi, about }
+export enum SettingsTab { display, wifi, photos, about }
 
 export struct SettingRow {
     label: string,
@@ -24,8 +27,26 @@ export struct SettingRow {
 // Set from Rust (`src/app/settings_page.rs`).
 export global Settings {
     in property <SettingsTab> tab;
-    // The chosen tab's rows.
+    // The chosen tab's rows (none on the Photos tab).
     in property <[SettingRow]> rows;
+    // The Photos tab: photos instead of the sky, minutes per photo (index
+    // into 1, 5, 15, 60), the first photos' thumbnails (up to four), how
+    // many more there are, which of them is on the clock now (-1: none),
+    // "12 photos", and a note (AirDrop, conversions, a file that is not a
+    // JPEG).
+    in property <bool> photos-on;
+    in property <int> photos-change;
+    // The choices' labels ("1 min" … "1 h", from the language).
+    in property <[string]> photos-change-items;
+    in property <[image]> photos-strip;
+    in property <int> photos-more;
+    in property <int> photos-now: -1;
+    in property <string> photos-count;
+    in property <string> photos-note;
+    callback photos-toggled(bool);
+    callback photos-change-chosen(int);
+    // The strip or the count was touched: the photo grid.
+    callback photos-show-all();
     callback back();
     callback select-tab(SettingsTab);
     // Once a second while the page is shown: values that change (the
@@ -73,6 +94,153 @@ component TabBar inherits Rectangle {
     }
 }
 
+// The Photos tab's controls, rows as the other tabs' (104 px each).
+component PhotosTab inherits Rectangle {
+    property <length> pitch: 104px;
+    property <length> top: 18px;
+
+    for i in 2: Rectangle {
+        x: 40px;
+        y: root.top + (i + 1) * root.pitch;
+        width: parent.width - 2 * 40px;
+        height: 2px;
+        background: Theme.surface;
+    }
+
+    Text {
+        x: 40px;
+        y: root.top;
+        height: root.pitch;
+        text: Lang.labels.photos-on;
+        font-size: 40px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    Switch {
+        x: parent.width - self.width - 40px;
+        y: root.top + (root.pitch - self.height) / 2;
+        on: Settings.photos-on;
+        toggled => { Settings.photos-toggled(!Settings.photos-on); }
+    }
+
+    Text {
+        x: 40px;
+        y: root.top + root.pitch;
+        height: root.pitch;
+        text: Lang.labels.photos-change;
+        font-size: 40px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    Pills {
+        x: parent.width - self.width - 40px;
+        y: root.top + root.pitch + (root.pitch - self.height) / 2;
+        width: 4 * 104px + 3 * 12px;
+        items: Settings.photos-change-items;
+        selected: Settings.photos-change;
+        chosen(i) => { Settings.photos-change-chosen(i); }
+    }
+
+    // The first photos and their number: touched, the grid of all of
+    // them (acts on touch: it changes the page).
+    property <length> strip-y: root.top + 2 * root.pitch + 24px;
+    property <length> thumb-width: (root.width - 2 * 40px - 3 * 16px) / 4;
+    for img[i] in Settings.photos-strip: Rectangle {
+        x: 40px + i * (root.thumb-width + 16px);
+        y: root.strip-y;
+        width: root.thumb-width;
+        height: 104px;
+        background: Theme.surface;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: img;
+        }
+        if i == 3 && Settings.photos-more > 0: Rectangle {
+            background: Theme.background.with-alpha(0.62);
+            Text {
+                text: "+" + Settings.photos-more;
+                font-size: 40px;
+                color: Theme.text;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        if i == Settings.photos-now: Rectangle {
+            x: 8px;
+            y: parent.height - self.height - 8px;
+            width: now.preferred-width + 24px;
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.accent;
+            now := Text {
+                text: Lang.labels.tile-now;
+                font-size: 30px;
+                color: Theme.background;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    Text {
+        x: 40px;
+        y: root.strip-y + 104px;
+        height: root.pitch;
+        text: Settings.photos-count;
+        font-size: 40px;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    if Settings.photos-strip.length > 0: HorizontalLayout {
+        x: parent.width - self.width - 40px;
+        y: root.strip-y + 104px;
+        width: show-all.preferred-width + 8px + 36px;
+        height: root.pitch;
+        spacing: 8px;
+        show-all := Text {
+            text: Lang.labels.show-all;
+            font-size: 40px;
+            color: Theme.text-dim;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 36px;
+            Icon {
+                kind: IconKind.forward;
+                y: (parent.height - self.height) / 2;
+                width: 36px;
+                height: 36px;
+                color: Theme.text-dim;
+            }
+        }
+    }
+    if Settings.photos-strip.length > 0: TouchArea {
+        x: 0;
+        y: root.strip-y - 12px;
+        width: parent.width;
+        height: 104px + root.pitch + 12px;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                Settings.photos-show-all();
+            }
+        }
+    }
+
+    // What AirDrop does, photos being prepared, a file it could not take.
+    Text {
+        x: 40px;
+        y: root.strip-y + 104px + root.pitch;
+        width: parent.width - 2 * 40px;
+        height: parent.height - self.y - 24px;
+        text: Settings.photos-note;
+        font-size: 30px;
+        color: Theme.text-dim;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     width: 1280px;
     height: 720px;
@@ -93,14 +261,16 @@ export component SettingsPage inherits Rectangle {
         clicked => { Settings.back(); }
     }
 
-    property <[SettingsTab]> tabs: [SettingsTab.display, SettingsTab.wifi, SettingsTab.about];
+    property <[SettingsTab]> tabs: [SettingsTab.display, SettingsTab.wifi, SettingsTab.photos, SettingsTab.about];
     TabBar {
         x: 40px;
         y: 132px;
         width: 320px;
-        height: 3 * 100px;
-        items: [Lang.labels.settings-display, Lang.labels.settings-wifi, Lang.labels.settings-about];
-        selected: Settings.tab == SettingsTab.display ? 0 : Settings.tab == SettingsTab.wifi ? 1 : 2;
+        height: 4 * 100px;
+        items: [Lang.labels.settings-display, Lang.labels.settings-wifi, Lang.labels.settings-photos, Lang.labels.settings-about];
+        selected: Settings.tab == SettingsTab.display ? 0
+            : Settings.tab == SettingsTab.wifi ? 1
+            : Settings.tab == SettingsTab.photos ? 2 : 3;
         chosen(i) => { Settings.select-tab(root.tabs[i]); }
     }
 
@@ -151,6 +321,11 @@ export component SettingsPage inherits Rectangle {
                 horizontal-alignment: right;
                 vertical-alignment: center;
             }
+        }
+
+        if Settings.tab == SettingsTab.photos: PhotosTab {
+            width: parent.width;
+            height: parent.height;
         }
     }
 }

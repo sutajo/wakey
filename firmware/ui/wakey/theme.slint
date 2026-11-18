@@ -50,6 +50,8 @@ export enum IconKind {
     cross,
     // A cogwheel: the settings.
     settings,
+    // A bin: delete.
+    trash,
 }
 
 // Icons, drawn as strokes in a 24×24 box scaled to the element.
@@ -79,6 +81,8 @@ export component Icon inherits Path {
         : root.kind == IconKind.no-speaker ? "M 3 9 L 7 9 L 12 5 L 12 19 L 7 15 L 3 15 Z M 16 9.5 L 21 14.5 M 21 9.5 L 16 14.5"
         : root.kind == IconKind.no-network ? "M 2 9.5 A 15 15 0 0 1 22 9.5 M 5.5 13 A 10 10 0 0 1 18.5 13 M 9 16.5 A 5 5 0 0 1 15 16.5 M 12 20 L 12 20.2 M 3 3 L 21 21"
         : root.kind == IconKind.cross ? "M 5 5 L 19 19 M 19 5 L 5 19"
+        // A bin with a lid.
+        : root.kind == IconKind.trash ? "M 4 7 L 20 7 M 9 7 L 9 4 L 15 4 L 15 7 M 6 7 L 7 20 L 17 20 L 18 7 M 10 11 L 10 16 M 14 11 L 14 16"
         // Eight teeth around a hub.
         : root.kind == IconKind.settings ? "M 10.25 4.40 L 10.54 1.60 L 13.46 1.60 L 13.75 4.40 A 7.8 7.8 0 0 1 16.13 5.39 L 18.32 3.61 L 20.39 5.68 L 18.61 7.87 A 7.8 7.8 0 0 1 19.60 10.25 L 22.40 10.54 L 22.40 13.46 L 19.60 13.75 A 7.8 7.8 0 0 1 18.61 16.13 L 20.39 18.32 L 18.32 20.39 L 16.13 18.61 A 7.8 7.8 0 0 1 13.75 19.60 L 13.46 22.40 L 10.54 22.40 L 10.25 19.60 A 7.8 7.8 0 0 1 7.87 18.61 L 5.68 20.39 L 3.61 18.32 L 5.39 16.13 A 7.8 7.8 0 0 1 4.40 13.75 L 1.60 13.46 L 1.60 10.54 L 4.40 10.25 A 7.8 7.8 0 0 1 5.39 7.87 L 3.61 5.68 L 5.68 3.61 L 7.87 5.39 A 7.8 7.8 0 0 1 10.25 4.40 Z M 15.5 12 A 3.5 3.5 0 1 1 15.49 11.9 Z"
         : "";
@@ -90,6 +94,8 @@ export enum ButtonKind {
     primary,
     // Text only.
     ghost,
+    // Red: deletes.
+    danger,
 }
 
 // A text button, with an optional icon left of the text.
@@ -109,7 +115,8 @@ export component Button inherits Rectangle {
     background: root.kind == ButtonKind.ghost ? (ta.pressed && root.enabled ? Theme.surface : transparent)
         : !root.enabled ? Theme.surface
         : ta.pressed ? Theme.surface-pressed
-        : root.kind == ButtonKind.primary ? Theme.accent-dark : Theme.surface;
+        : root.kind == ButtonKind.primary ? Theme.accent-dark
+        : root.kind == ButtonKind.danger ? Theme.danger : Theme.surface;
 
     HorizontalLayout {
         alignment: center;

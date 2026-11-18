@@ -1,5 +1,6 @@
-//! AirDrop: the C6 receives sound files from iPhones while the sound page's
-//! Files tab is shown ([`set_wanted`]).
+//! AirDrop: the C6 receives sound files and photos from iPhones while the
+//! sound page's Files tab or the settings' Photos tab is shown
+//! ([`set_wanted`]).
 //!
 //! The C6 runs either esp_hosted (Wi-Fi) or the AirDrop receiver: two
 //! images in its two app slots ([`crate::c6`]). On the `wifi` thread,
@@ -8,8 +9,8 @@
 //! next boot again, so powering the C6 off ends AirDrop.
 //!
 //! Received files come as frames on the C6's IO2 → GPIO14 (UART, one way;
-//! `wakey_core::airdrop`) and go to `sounds/` as part files, renamed once
-//! the transfer is known to be whole.
+//! `wakey_core::airdrop`) and go to `sounds/` or `images/` (by their kind)
+//! as part files, renamed once the transfer is known to be whole.
 
 use crate::board::{C6Link, sd};
 use crate::c6::C6;
@@ -21,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
-use wakey_core::airdrop::{Event, Frame, FrameReader, Progress, Receiver, Store};
+use wakey_core::airdrop::{Event, Frame, FrameReader, Kind, Progress, Receiver, Store};
 
 /// The link's speed (`c6/airdrop/main/link.h`).
 const BAUD: u32 = 3_000_000;
@@ -50,12 +51,18 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 static STATE: Mutex<State> = Mutex::new(State::Off);
 /// Bumped when a file was kept (the list reads the card again).
 static FILES: AtomicU32 = AtomicU32::new(0);
+/// The files of the last transfer the clock could not use (a HEIC photo).
+static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// AirDrop on (the Files tab shows) or off. The `wifi` thread follows: a
 /// Wi-Fi session under way ends first (TIDAL downloads stop and resume
 /// later).
 pub fn set_wanted(on: bool) {
     if WANTED.swap(on, Ordering::Relaxed) != on {
+        if on {
+            // A file refused before is old news.
+            REFUSED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
         log::info!(
             "airdrop: {}",
             if on { "wanted" } else { "no longer wanted" }
@@ -74,6 +81,11 @@ pub fn state() -> State {
 /// Changes when received files were added to `sounds/`.
 pub fn files_version() -> u32 {
     FILES.load(Ordering::Relaxed)
+}
+
+/// The files of the last transfer that were not kept for their type.
+pub fn refused() -> Vec<String> {
+    REFUSED.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn set_state(s: State) {
@@ -154,13 +166,27 @@ fn receive(link: &mut C6Link) -> anyhow::Result<()> {
                     }
                 }
                 Event::Progress(p) => set_state(State::Receiving(p)),
-                Event::Finished { kept, error } => {
+                Event::Finished {
+                    kept,
+                    error,
+                    refused,
+                } => {
                     if let Some(e) = &error {
                         log::warn!("airdrop: not all kept: {e}");
                     }
+                    if !refused.is_empty() {
+                        log::warn!("airdrop: not a type the clock uses: {refused:?}");
+                    }
+                    *REFUSED.lock().unwrap_or_else(|e| e.into_inner()) = refused;
                     if !kept.is_empty() {
                         log::info!("airdrop: kept {kept:?}");
                         FILES.fetch_add(1, Ordering::Relaxed);
+                        if kept
+                            .iter()
+                            .any(|n| wakey_core::airdrop::kind(n) == Some(Kind::Photo))
+                        {
+                            crate::photos::scan();
+                        }
                     }
                     set_state(State::Ready);
                 }
@@ -178,20 +204,33 @@ fn receive(link: &mut C6Link) -> anyhow::Result<()> {
     result
 }
 
-/// Received files in `sounds/` on the card: `<name>.part` while they come.
+/// Received files on the card, sounds in `sounds/` and photos in
+/// `images/`: `<name>.part` while they come.
 struct SdStore {
-    dir: PathBuf,
+    sounds: PathBuf,
+    photos: PathBuf,
 }
 
 impl SdStore {
     fn new() -> Self {
-        let dir = sd::path(crate::sounds::DIR);
-        let _ = std::fs::create_dir_all(&dir);
-        Self { dir }
+        let sounds = sd::path(crate::sounds::DIR);
+        let photos = crate::photos::dir();
+        let _ = std::fs::create_dir_all(&sounds);
+        let _ = std::fs::create_dir_all(&photos);
+        Self { sounds, photos }
+    }
+
+    /// The folder for `name` (names come from `stored_name`: a sound or a
+    /// photo).
+    fn dir(&self, name: &str) -> &PathBuf {
+        match wakey_core::airdrop::kind(name) {
+            Some(Kind::Photo) => &self.photos,
+            _ => &self.sounds,
+        }
     }
 
     fn part(&self, name: &str) -> PathBuf {
-        self.dir.join(format!("{name}.part"))
+        self.dir(name).join(format!("{name}.part"))
     }
 }
 
@@ -199,7 +238,7 @@ impl Store for SdStore {
     type File = std::io::BufWriter<std::fs::File>;
 
     fn exists(&self, name: &str) -> bool {
-        self.dir.join(name).exists() || self.part(name).exists()
+        self.dir(name).join(name).exists() || self.part(name).exists()
     }
 
     fn create(&mut self, name: &str, _size: u32) -> std::io::Result<Self::File> {
@@ -219,7 +258,7 @@ impl Store for SdStore {
     }
 
     fn commit(&mut self, name: &str) -> std::io::Result<()> {
-        std::fs::rename(self.part(name), self.dir.join(name))
+        std::fs::rename(self.part(name), self.dir(name).join(name))
     }
 
     fn discard(&mut self, name: &str) {

@@ -11,10 +11,12 @@
 mod alarm;
 mod alarm_list;
 mod alarm_page;
+mod background;
 #[cfg(feature = "ui-bench")]
 mod bench;
 mod clock_screen;
 mod name_page;
+mod photo_page;
 mod power;
 mod settings_page;
 mod sound_page;
@@ -59,7 +61,7 @@ fn depth(page: Page) -> u8 {
     match page {
         Page::Clock => 0,
         Page::AlarmList | Page::Settings => 1,
-        Page::Alarm => 2,
+        Page::Alarm | Page::Photos => 2,
         // Below the alarm page; the others are never shown by `show_page`.
         _ => 3,
     }
@@ -81,7 +83,20 @@ fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
     if from == Page::Sound {
         sound_page::leave(window, ctx);
     }
-    let direction = if from == Page::Settings || page == Page::Settings {
+    // The settings and their photo grid: AirDrop ends when both are left.
+    let settings = |p: Page| matches!(p, Page::Settings | Page::Photos);
+    if settings(from) && !settings(page) {
+        settings_page::leave();
+        // Their thumbnails' memory goes back.
+        settings_page::drop_strip(window);
+    }
+    if from == Page::Photos && page != Page::Photos {
+        photo_page::leave(ctx);
+    }
+    if page == Page::Clock {
+        background::before_clock(window, ctx);
+    }
+    let direction = if settings(from) || settings(page) {
         if depth(page) > depth(from) {
             Direction::Forward
         } else {
@@ -127,6 +142,10 @@ pub struct Ctx {
     tidal: tidal::Tidal,
     /// The sound page's lists, timers and covers.
     sound: sound_page::SoundPageState,
+    /// The clock face's background (settings page, `config.json`).
+    background: std::cell::Cell<crate::config::BackgroundConfig>,
+    /// The photo grid's tiles and selection.
+    photos: photo_page::PhotoPageState,
 }
 
 impl Ctx {
@@ -236,6 +255,8 @@ async fn app(
         click: builtin,
         tidal: tidal::Tidal::new(config.tidal.clone(), wifi.clone()),
         sound: sound_page::SoundPageState::default(),
+        background: std::cell::Cell::new(config.background),
+        photos: photo_page::PhotoPageState::default(),
     });
     // The saved alarms' TIDAL tracks on the card (downloads if missing).
     sound_page::select_tidal(&ctx);
@@ -246,10 +267,16 @@ async fn app(
     // their pages are never shown together, so they share its buffers.
     let alarm_layer = alarm_list::layer(&ui);
     let sound_layer = sound_page::layer(&ui, alarm_layer.buffers());
-    let mut list = SharedLayers::new(alarm_layer, sound_layer);
+    let photo_layer = photo_page::layer(&ui, &ctx, alarm_layer.buffers());
+    let mut list = SharedLayers::new(vec![
+        Box::new(alarm_layer),
+        Box::new(sound_layer),
+        Box::new(photo_layer),
+    ]);
     alarm_page::start(&ui, &ctx);
     sound_page::start(&ui, &ctx);
     name_page::start(&ui, &ctx);
+    photo_page::start(&ui, &ctx);
     let _idle = close_when_idle(&ctx);
     let _dim = repaint_when_dimmed(&ui);
     let _power = power::start(
@@ -261,6 +288,17 @@ async fn app(
     );
     settings_page::start(&ui, &ctx, shown, wifi.clone());
     let _ticker = clock_screen::start(&ui, &ctx, speaker, wifi);
+    // Photos converted in the background; shown instead of the sky.
+    #[cfg(feature = "photo-demo")]
+    {
+        crate::photos::demo();
+        ctx.background.set(crate::config::BackgroundConfig {
+            photos: true,
+            change_min: 1,
+        });
+    }
+    crate::photos::start();
+    let _background = background::start(&ui, &ctx);
 
     // The light meter owns the backlight: full at first, then the room's.
     let screen = ambient::Screen {
@@ -334,7 +372,12 @@ fn close_when_idle(ctx: &Rc<Ctx>) -> Timer {
             if page == Page::Clock {
                 return;
             }
-            let limit = if page == Page::Sound {
+            // The settings' Photos tab: AirDrop takes its time too.
+            let photos_tab = page == Page::Photos
+                || (page == Page::Settings
+                    && window.global::<screens::Settings>().get_tab()
+                        == screens::SettingsTab::Photos);
+            let limit = if page == Page::Sound || photos_tab {
                 IDLE_CLOSE_SOUND
             } else {
                 IDLE_CLOSE

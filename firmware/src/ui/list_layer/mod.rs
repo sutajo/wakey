@@ -28,6 +28,13 @@
 //! springs back, then the page takes over again
 //! ([`ListSource::swipe_ended`]) and draws the same pixels.
 //!
+//! **Always shown** ([`Layout::page_draws_still`] off): the layer shows the
+//! list all the time and the page leaves its area blank; a visible row
+//! that changed is drawn again at once, and a tap (a touch that did not
+//! move past the slop) goes to [`ListSource::tapped`]. Only the row being
+//! rendered has to exist as Slint items, not the whole visible list (the
+//! photo grid: its thumbnails would not fit in memory all at once).
+//!
 //! **Touch.** The layer sees every touch event first:
 //! - On the still list, events go to Slint until the finger has moved more
 //!   than [`Layout::slop`]. Mostly vertical: the layer takes the touch
@@ -44,16 +51,19 @@
 //! the gap below them.
 //!
 //! The submodules: `swipe` (swiping a row), `corners` (a rounded card
-//! around the list), `timing` (figures for the log) and `shared`
-//! ([`SharedLayers`]: two lists on one set of buffers).
+//! around the list), `frames` (frames around tiles, blended in: the photo
+//! grid's selection), `timing` (figures for the log) and `shared`
+//! ([`SharedLayers`]: several lists on one set of buffers).
 
 mod corners;
+mod frames;
 mod shared;
 mod swipe;
 mod timing;
 
 pub use corners::corner_alpha;
-pub use shared::SharedLayers;
+pub use frames::Frames;
+pub use shared::{SharedLayer, SharedLayers};
 pub use swipe::{SwipeEnd, SwipePart};
 
 use super::input::{Phase, TouchEvent};
@@ -104,6 +114,24 @@ pub trait ListSource {
     fn scroll_ended(&mut self, offset: f32);
     /// The swipe of row `i` ended: the page shows it again, or deletes it.
     fn swipe_ended(&mut self, i: usize, end: SwipeEnd);
+    /// A list the layer always shows was tapped at `x` (from the list's
+    /// left) and content y `y`.
+    fn tapped(&mut self, _x: f32, _y: f32) {}
+    /// Something of the page covers the list (a dialog): the layer draws
+    /// nothing and leaves the touches to the page.
+    fn covered(&self) -> bool {
+        false
+    }
+    /// The tiles of row `i` to frame, as bits (tile 0 = bit 0), with
+    /// [`Layout::frames`].
+    fn framed(&self, _i: usize) -> u32 {
+        0
+    }
+    /// A value that changes whenever the frames change (the layer draws
+    /// them again).
+    fn frames_stamp(&self) -> u64 {
+        0
+    }
 }
 
 /// Where the list is on screen (landscape px) and how its touches work.
@@ -137,6 +165,9 @@ pub struct Layout {
     /// draws caps over the corners ([`corner_alpha`]); the layer blends the
     /// same caps into what it copied.
     pub corners: Option<(usize, u16)>,
+    /// Rows of tiles, some framed ([`ListSource::framed`]): the frames are
+    /// blended into the frame buffer, not rendered into the rows.
+    pub frames: Option<Frames>,
 }
 
 /// The PSRAM a layer draws into: the ring, the blank picture and the swipe
@@ -147,6 +178,14 @@ pub struct Buffers {
     ring: OwnedPicture,
     blank: OwnedPicture,
     swipe: OwnedPicture,
+}
+
+impl Buffers {
+    /// The ring's memory and its size in pixels (lent to the backdrop).
+    pub(super) fn ring_memory(&self) -> (*mut u16, usize) {
+        let p = self.ring.picture();
+        (p.buf, p.w * p.h)
+    }
 }
 
 /// Who has the current touch.
@@ -208,8 +247,15 @@ pub struct ListLayer<S: ListSource> {
     settle: u8,
     /// Offset composed in the previous frame.
     shown: Option<i32>,
+    /// Always shown: the list was on screen at the last turn (when it comes
+    /// back, it is drawn).
+    seen: bool,
     /// The caps over a card's rounded corners ([`Layout::corners`]).
     caps: Option<CornerCaps>,
+    /// The tiles' frames ([`Layout::frames`]), and the
+    /// [`ListSource::frames_stamp`] last drawn.
+    frame_mask: Option<frames::FrameMask>,
+    frames_drawn: u64,
     /// This frame's copies came from the layer (the caps go on them).
     drew: bool,
     /// Logged for performance work.
@@ -271,6 +317,9 @@ impl<S: ListSource> ListLayer<S> {
         let too_small = "shared list layer buffers too small";
         let layer = buffers.ring.reshaped(ring_w, width).expect(too_small);
         let blank = buffers.blank.reshaped(blank_w, width).expect(too_small);
+        // A list that does not swipe needs no swipe pictures (the photo
+        // grid's rows are taller than the alarm list's).
+        let swipe_w = if layout.swipe { swipe_w } else { 0 };
         let swipe_pics = buffers.swipe.reshaped(swipe_w, width).expect(too_small);
         Self {
             layout,
@@ -298,7 +347,10 @@ impl<S: ListSource> ListLayer<S> {
             underlay_epoch: 0,
             settle: 0,
             shown: None,
+            seen: false,
             caps: CornerCaps::new(&layout),
+            frame_mask: frames::mask(&layout),
+            frames_drawn: 0,
             drew: false,
             timing: Timing::default(),
         }
@@ -335,6 +387,15 @@ impl<S: ListSource> ListLayer<S> {
             "list layer: pre-rendered {n} rows in {} ms",
             t.elapsed().as_millis()
         );
+    }
+
+    /// A visible row is missing or stale (always shown: it is drawn).
+    fn visible_stale(&self) -> bool {
+        self.visible_rows(self.offset())
+            .is_some_and(|(first, last)| {
+                (first..=last)
+                    .any(|i| self.slot_row[i % self.layout.slots] != Some((i, self.stamp(i))))
+            })
     }
 
     fn content_h(&self) -> usize {
@@ -542,10 +603,40 @@ impl<S: ListSource> ListLayer<S> {
             }
         }
         self.refresh_blank();
+        self.frames_drawn = self.source.frames_stamp();
         self.fb = Picture::frame_buffer(fb.buf);
         let copies = self.copies(scroll);
         self.start_copies(copies);
         self.drew = true;
+    }
+
+    /// Blends the frames of the visible rows' framed tiles into this
+    /// frame's buffer (its copies have arrived).
+    fn apply_frames(&self) {
+        let Some(mask) = &self.frame_mask else {
+            return;
+        };
+        let scroll = self.offset();
+        let Some((first, last)) = self.visible_rows(scroll) else {
+            return;
+        };
+        let l = &self.layout;
+        let clip = l.y as isize..(l.y + l.height) as isize;
+        let pitch_x = mask.frames().pitch_x;
+        for i in first..=last {
+            let bits = self.source.framed(i);
+            let ty = l.y as isize + (i * l.row_h) as isize - scroll as isize;
+            for col in (0..32).filter(|c| bits & (1 << c) != 0) {
+                let tx = l.x + col * pitch_x;
+                if tx + mask.frames().tile_w > l.x + l.width {
+                    continue;
+                }
+                // SAFETY: `fb` is this frame's back buffer, its copies have
+                // arrived and Slint has rendered (`finish`); the tile is in
+                // the list's area.
+                unsafe { mask.apply(self.fb.buf, tx, ty, clip.clone()) };
+            }
+        }
     }
 
     /// Starts the first of `copies` now, to run while Slint renders the
@@ -586,7 +677,32 @@ impl<S: ListSource> ListLayer<S> {
 impl<S: ListSource> FrameHook for ListLayer<S> {
     fn active(&mut self) -> bool {
         if !self.layout.page_draws_still {
-            return self.scroller.is_moving() || self.settle > 0;
+            let shown = self.source.shown() && !self.source.covered();
+            if shown && !self.seen {
+                // Back on screen: where the page wants it.
+                self.scroller.set_content(self.content_h() as f32);
+                self.scroller.set_offset(self.source.offset());
+            }
+            if shown && !self.scroller.is_moving() {
+                // Rows went away (deleted): not past the new end.
+                self.scroller.set_content(self.content_h() as f32);
+                let max = self.scroller.max_offset();
+                if self.scroller.offset() > max {
+                    self.scroller.set_offset(max);
+                    self.settle = SETTLE_FRAMES;
+                }
+            }
+            if shown
+                && (!self.seen
+                    || self.visible_stale()
+                    || self.source.frames_stamp() != self.frames_drawn)
+            {
+                // Back on screen, or a visible row changed: drawn (into
+                // both frame buffers).
+                self.settle = SETTLE_FRAMES;
+            }
+            self.seen = shown;
+            return shown && (self.scroller.is_moving() || self.settle > 0);
         }
         if self.composing && !self.source.shown() {
             // The page went away mid-scroll.
@@ -603,7 +719,7 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
     }
 
     fn pointer(&mut self, ev: &TouchEvent) -> Route {
-        if !self.source.shown() {
+        if !self.source.shown() || self.source.covered() {
             self.touch = Touch::None;
             return Route::Slint;
         }
@@ -617,6 +733,11 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
             (Phase::Down, _) if self.swipe.is_some() => {
                 // A swiped row still snapping: this touch is ignored.
                 self.touch = Touch::Ignored;
+                Route::Hook
+            }
+            (Phase::Down, _) if !self.layout.page_draws_still && !self.scroller.is_moving() => {
+                // Always shown and still: a tap, unless it moves.
+                self.touch = Touch::Pending(ev.x, ev.y);
                 Route::Hook
             }
             (Phase::Down, _) if self.composing => {
@@ -689,6 +810,12 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
                 self.settle = SETTLE_FRAMES;
                 Route::Hook
             }
+            (Phase::Up, Touch::Pending(x0, y0)) if !self.layout.page_draws_still => {
+                self.touch = Touch::None;
+                let y = y0 - self.layout.y as f32 + self.offset() as f32;
+                self.source.tapped(x0 - self.layout.x as f32, y);
+                Route::Hook
+            }
             (Phase::Up, _) => {
                 self.touch = Touch::None;
                 Route::Slint
@@ -754,10 +881,16 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
             // writes it until the next frame.
             unsafe { caps.apply(self.fb.buf) };
         }
+        if self.drew && self.swipe.is_none() {
+            self.apply_frames();
+        }
         self.timing.frame_ended(self.frame_start.elapsed());
     }
 
     fn overlaps(&mut self, x: Range<usize>, y: Range<usize>) -> bool {
+        if self.source.covered() {
+            return false;
+        }
         let l = &self.layout;
         let in_x = x.start < l.x + l.width && l.x < x.end;
         if let Some(band) = self.swipe_band() {

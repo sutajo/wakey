@@ -118,7 +118,7 @@ macro_rules! set_changed {
 
 /// Sets the sky over `place` for Unix time `unix`; returns the sun's
 /// elevation.
-fn set_sky(window: &AppWindow, place: sky::Location, unix: i64) -> f32 {
+pub(super) fn set_sky(window: &AppWindow, place: sky::Location, unix: i64) -> f32 {
     let screen = window.global::<Clock>();
     let elevation = sky::sun_elevation(unix, place);
     let rising = sky::sun_rising(unix, place);
@@ -187,7 +187,8 @@ fn update(window: &AppWindow, ctx: &Ctx, face: &Face, speaker: &UsbAudio, wifi: 
     let t = now.local;
     // The sky changes at most once a minute (a whole-screen repaint, ~66
     // ms per frame buffer): it is computed for the minute, not the second.
-    if !cfg!(feature = "sky-demo") {
+    // Not while a photo covers it (`background`): a repaint for nothing.
+    if !cfg!(feature = "sky-demo") && screen.get_sky_alpha() > 0.0 {
         set_sky(window, ctx.location, now.unix - now.unix.rem_euclid(60));
     }
     set_chars(&face.time, &format!("{:02}:{:02}", t.hour, t.minute));

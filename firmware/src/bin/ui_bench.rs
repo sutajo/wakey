@@ -104,6 +104,7 @@ async fn app() {
         swipe: false,
         row_radius: 0,
         corners: None,
+        frames: None,
     };
     let mut list = ListLayer::new(layout, row_window, Tracks { row });
     list.prerender(&mut rot);

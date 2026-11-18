@@ -21,6 +21,23 @@ fn main() {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     println!("cargo:rustc-env=BUILD_UNIX_TIME={build_time}");
+    // Feature `photo-demo`: the JPEGs it puts on the card, by default the
+    // small test photo of `wakey-core` (so the feature builds without them).
+    for var in ["WAKEY_PHOTO_DEMO_A", "WAKEY_PHOTO_DEMO_B"] {
+        println!("cargo:rerun-if-env-changed={var}");
+        let path = std::env::var(var).unwrap_or_else(|_| {
+            let dir = std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir");
+            format!("{dir}/../wakey-core/testdata/photo-96x64.jpg")
+        });
+        // Put on the card as "demo <file name>".
+        let name = std::path::Path::new(&path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("photo.jpg")
+            .to_owned();
+        println!("cargo:rustc-env={var}={path}");
+        println!("cargo:rustc-env={var}_NAME=demo {name}");
+    }
 
     embuild::espidf::sysenv::output();
 }

@@ -33,6 +33,7 @@ pub mod config;
 pub mod display;
 pub mod http;
 pub mod net;
+pub mod photos;
 pub mod psram;
 pub mod runtime;
 pub mod sounds;

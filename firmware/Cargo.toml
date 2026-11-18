@@ -68,6 +68,11 @@ ui-bench = []
 # The clock's sky runs through today in one minute, over and over; the
 # bottom line shows that time and the sun's elevation (`app::clock_screen`).
 sky-demo = []
+# Photos without AirDrop: copies the JPEGs named by the build-time variables
+# WAKEY_PHOTO_DEMO_A and _B into `images/` at start (if not there) and turns
+# the photos on, changing every minute (`photos::demo`). Embedded files
+# cost PSRAM: keep them small.
+photo-demo = []
 # A debug overlay at the top left of every page: pixel dimming,
 # backlight, light reading, and when the display sleeps (or why not).
 debug-overlay = []

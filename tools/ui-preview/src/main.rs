@@ -3,7 +3,10 @@
 //! software renderer, same RGB565 pixels as on the Tab5, so layout, fonts
 //! and missing glyphs show up here first.
 //!
-//! `cargo run --release -- [--by-line] [--language=de] [output dir] [scene name …]`
+//! `cargo run --release -- [--by-line] [--language=de] [--photo=x.jpg] [output dir] [scene name …]`
+//!
+//! `--photo` is the clock face's photo (converted as on the device:
+//! `wakey_core::photo`); without it a drawn landscape stands in.
 //!
 //! The texts are English or those of `--language` (a code of
 //! `wakey-core/lang/`). The output dir defaults to `target/ui-preview`. Without scene names every
@@ -79,11 +82,17 @@ struct Preview {
     /// The alarm list's row as the list layer renders it.
     row_window: Rc<MinimalSoftwareWindow>,
     row_view: AppWindow,
+    /// A row of the photo grid, as its list layer renders it.
+    photo_row_window: Rc<MinimalSoftwareWindow>,
+    photo_row_view: AppWindow,
     texts: Texts,
     out: PathBuf,
     /// Scenes to save; all if empty.
     names: Vec<String>,
     by_line: bool,
+    /// The picture behind the UI (the firmware's `ui::backdrop`): each line
+    /// starts as its line, rendered line by line.
+    photo: RefCell<Option<Vec<Rgb565Pixel>>>,
 }
 
 impl Preview {
@@ -93,9 +102,14 @@ impl Preview {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::SwappedBuffers);
         window.set_size(PhysicalSize::new(W as u32, H as u32));
         let row_window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let photo_row_window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         let clock = Rc::new(Cell::new(Duration::ZERO));
         slint::platform::set_platform(Box::new(Platform {
-            windows: RefCell::new(vec![window.clone(), row_window.clone()]),
+            windows: RefCell::new(vec![
+                window.clone(),
+                row_window.clone(),
+                photo_row_window.clone(),
+            ]),
             clock: clock.clone(),
         }))
         .expect("platform");
@@ -111,6 +125,17 @@ impl Preview {
         set_texts(&row_view, &texts);
         row_view.set_page(Page::AlarmListRow);
         row_view.show().expect("show row view");
+        let grid = ui.global::<PhotoGridLayout>();
+        photo_row_window.set_size(PhysicalSize::new(
+            grid.get_width() as u32,
+            grid.get_pitch() as u32,
+        ));
+        let photo_row_view = AppWindow::new().expect("photo row view");
+        set_texts(&photo_row_view, &texts);
+        photo_row_view.set_page(Page::PhotoListRow);
+        photo_row_view.show().expect("show photo row view");
+        set_photo_caps(&ui);
+        set_photo_caps(&photo_row_view);
         Self {
             window,
             buffers: RefCell::new([
@@ -122,10 +147,13 @@ impl Preview {
             ui,
             row_window,
             row_view,
+            photo_row_window,
+            photo_row_view,
             texts,
             out,
             names,
             by_line,
+            photo: RefCell::new(None),
         }
     }
 
@@ -160,8 +188,11 @@ impl Preview {
         let mut buffers = self.buffers.borrow_mut();
         let buf = &mut buffers[back];
         let t = Instant::now();
+        let photo = self.photo.borrow();
         let drawn = self.window.draw_if_needed(|r| {
-            if self.by_line {
+            if let Some(photo) = photo.as_deref() {
+                r.render_by_line(Behind { buf, photo });
+            } else if self.by_line {
                 r.render_by_line(Lines(buf));
             } else {
                 r.render(buf, W);
@@ -354,6 +385,248 @@ impl slint::platform::software_renderer::LineBufferProvider for Lines<'_> {
     }
 }
 
+impl Preview {
+    /// Saves the photo grid page with its rows pasted in at `scroll`, as
+    /// the firmware's list layer shows them (the page leaves the area
+    /// blank); none while the question covers it.
+    fn shot_grid(&self, name: &str, tiles: &[PhotoTile], scroll: usize) {
+        if !self.wanted(name) {
+            return;
+        }
+        let mut screen = self.render();
+        if !self.ui.global::<PhotoGrid>().get_confirming() {
+            let l = self.ui.global::<PhotoGridLayout>();
+            let px = |v: f32| v.round() as usize;
+            let (x0, y0, w, h, pitch) = (
+                px(l.get_x()),
+                px(l.get_y()),
+                px(l.get_width()),
+                px(l.get_height()),
+                px(l.get_pitch()),
+            );
+            for (i, row) in tiles.chunks(4).enumerate() {
+                self.photo_row_view
+                    .set_photo_row(ModelRc::new(VecModel::from(row.to_vec())));
+                let mut pixels = vec![Rgb565Pixel::default(); w * pitch];
+                self.photo_row_window.request_redraw();
+                self.photo_row_window.draw_if_needed(|r| {
+                    r.render(&mut pixels, w);
+                });
+                for y in 0..pitch {
+                    let content_y = i * pitch + y;
+                    if content_y < scroll || content_y - scroll >= h {
+                        continue;
+                    }
+                    let sy = y0 + content_y - scroll;
+                    screen[sy * W + x0..sy * W + x0 + w]
+                        .copy_from_slice(&pixels[y * w..(y + 1) * w]);
+                }
+            }
+        }
+        let path = self.save(name, &screen);
+        println!("         {}", path.display());
+    }
+}
+
+/// The caps over a photo tile's rounded corners, as the firmware makes them.
+fn set_photo_caps(ui: &AppWindow) {
+    let r = ui.global::<PhotoGridLayout>().get_radius().round() as usize;
+    let rf = r as f32;
+    let bg = ui.global::<Theme>().get_background();
+    let cap = |mx: bool, my: bool| {
+        let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(r as u32, r as u32);
+        for (k, p) in buf.make_mut_slice().iter_mut().enumerate() {
+            let (x, y) = (k % r, k / r);
+            let (i, j) = (
+                if mx { r - 1 - x } else { x },
+                if my { r - 1 - y } else { y },
+            );
+            let mut n = 0u32;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let px = i as f32 + (sx as f32 + 0.5) / 4.0;
+                    let py = j as f32 + (sy as f32 + 0.5) / 4.0;
+                    if (rf - px).powi(2) + (rf - py).powi(2) > rf * rf {
+                        n += 1;
+                    }
+                }
+            }
+            *p = slint::Rgba8Pixel {
+                r: bg.red(),
+                g: bg.green(),
+                b: bg.blue(),
+                a: ((n * 255 + 8) / 16) as u8,
+            };
+        }
+        slint::Image::from_rgba8(buf)
+    };
+    let grid = ui.global::<PhotoGrid>();
+    grid.set_corner_tl(cap(false, false));
+    grid.set_corner_tr(cap(true, false));
+    grid.set_corner_bl(cap(false, true));
+    grid.set_corner_br(cap(true, true));
+}
+
+/// A stand-in photo: a gradient from `a` (top left) to `b`.
+fn gradient(w: u32, h: u32, a: [u8; 3], b: [u8; 3]) -> slint::Image {
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgb8Pixel>::new(w, h);
+    for (i, p) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i as u32 % w, i as u32 / w);
+        let f = (x as f32 / w as f32 * 0.4 + y as f32 / h as f32 * 0.6).min(1.0);
+        let mix = |c0: u8, c1: u8| (f32::from(c0) * (1.0 - f) + f32::from(c1) * f) as u8;
+        *p = slint::Rgb8Pixel {
+            r: mix(a[0], b[0]),
+            g: mix(a[1], b[1]),
+            b: mix(a[2], b[2]),
+        };
+    }
+    slint::Image::from_rgb8(buf)
+}
+
+/// Twelve stand-in photos' colours.
+const PHOTO_COLOURS: [([u8; 3], [u8; 3]); 12] = [
+    ([138, 166, 196], [44, 74, 41]),
+    ([228, 138, 79], [59, 34, 70]),
+    ([159, 199, 216], [31, 59, 77]),
+    ([216, 195, 154], [58, 49, 34]),
+    ([43, 47, 92], [197, 138, 106]),
+    ([167, 201, 161], [47, 74, 42]),
+    ([242, 215, 182], [106, 63, 42]),
+    ([127, 155, 184], [21, 28, 38]),
+    ([201, 184, 230], [46, 40, 72]),
+    ([245, 193, 108], [74, 42, 26]),
+    ([184, 212, 227], [38, 52, 61]),
+    ([224, 163, 163], [58, 32, 48]),
+];
+
+fn photo_grid_scenes(p: &Preview) {
+    let ui = &p.ui;
+    let grid = ui.global::<PhotoGrid>();
+    let t = &p.texts.settings;
+    let l = ui.global::<PhotoGridLayout>();
+    let (tw, th) = (l.get_tile_width() as u32, l.get_tile_height() as u32);
+    let tile = |kind, name: &str| PhotoTile {
+        kind,
+        image: slint::Image::default(),
+        selected: false,
+        now: false,
+        name: name.into(),
+        progress: 0.0,
+        progress_text: SharedString::default(),
+    };
+    let tiles = |selected: &[usize]| {
+        let mut tiles: Vec<PhotoTile> = PHOTO_COLOURS
+            .iter()
+            .enumerate()
+            .map(|(i, &(a, b))| {
+                let mut t = tile(PhotoTileKind::Photo, "");
+                t.image = gradient(tw, th, a, b);
+                t.selected = selected.contains(&i);
+                t.now = i == 0;
+                t
+            })
+            .collect();
+        tiles.push(tile(PhotoTileKind::Preparing, "IMG_0090.jpg"));
+        let mut receiving = tile(PhotoTileKind::Receiving, "IMG_0091.jpg");
+        receiving.progress = 0.64;
+        receiving.progress_text = fill(&t.tile_receiving, &[("percent", &64)]).into();
+        tiles.push(receiving);
+        let mut failed = tile(PhotoTileKind::Failed, "IMG_0088.jpg");
+        failed.selected = selected.contains(&14);
+        tiles.push(failed);
+        tiles.push(tile(PhotoTileKind::Add, ""));
+        tiles
+    };
+    ui.set_page(Page::Photos);
+    grid.set_title(fill(&t.photos_count, &[("n", &13)]).into());
+    grid.set_can_delete(false);
+    p.settle();
+    // Scrolled to its end: the first row's last lines at the top.
+    let pitch = l.get_pitch() as usize;
+    let end = 4 * pitch - l.get_height() as usize;
+    p.shot_grid("6-photos", &tiles(&[]), end);
+    // Selected side by side and one above the other: the dark gap stays.
+    let selected = [1, 2, 5, 6];
+    grid.set_title(fill(&t.photos_selected, &[("n", &4), ("total", &13)]).into());
+    grid.set_can_delete(true);
+    p.settle();
+    p.shot_grid("6-photos-selected", &tiles(&selected), 0);
+    grid.set_question(fill(&t.photos_delete_question, &[("n", &4)]).into());
+    grid.set_confirming(true);
+    p.settle();
+    p.shot_grid("6-photos-confirm", &tiles(&selected), 0);
+    grid.set_confirming(false);
+}
+
+/// Line-by-line rendering over a picture, as the firmware's backdrop.
+struct Behind<'a> {
+    buf: &'a mut [Rgb565Pixel],
+    photo: &'a [Rgb565Pixel],
+}
+
+impl slint::platform::software_renderer::LineBufferProvider for Behind<'_> {
+    type TargetPixel = Rgb565Pixel;
+    fn process_line(
+        &mut self,
+        line: usize,
+        range: core::ops::Range<usize>,
+        render_fn: impl FnOnce(&mut [Rgb565Pixel]),
+    ) {
+        let (a, b) = (line * W + range.start, line * W + range.end);
+        self.buf[a..b].copy_from_slice(&self.photo[a..b]);
+        render_fn(&mut self.buf[a..b]);
+    }
+}
+
+/// The clock face's photo, upright, as the firmware loads it: `jpeg`
+/// converted, or a drawn landscape.
+fn photo_picture(jpeg: Option<&Path>) -> Vec<Rgb565Pixel> {
+    use wakey_core::photo;
+    let mut out = vec![Rgb565Pixel::default(); W * H];
+    let Some(path) = jpeg else {
+        // Sky, sun, hills; shaded as a converted photo.
+        for y in 0..H {
+            for x in 0..W {
+                let f = y as f32 / H as f32;
+                let hill =
+                    470.0 + 60.0 * ((x as f32) / 170.0).sin() + 30.0 * ((x as f32) / 61.0).cos();
+                let sun = ((x as f32 - 900.0).powi(2) + (y as f32 - 260.0).powi(2)).sqrt();
+                let (r, g, b) = if (y as f32) > hill {
+                    (40.0 + 30.0 * f, 90.0 + 40.0 * f, 50.0)
+                } else if sun < 70.0 {
+                    (255.0, 230.0, 160.0)
+                } else {
+                    (90.0 + 150.0 * f, 140.0 + 70.0 * f, 230.0 - 40.0 * f)
+                };
+                let s = photo::SHADE as f32 / 256.0;
+                let c = |v: f32, bits: u32| ((v * s / 255.0) * ((1 << bits) - 1) as f32) as u16;
+                out[y * W + x] = Rgb565Pixel(c(r, 5) << 11 | c(g, 6) << 5 | c(b, 5));
+            }
+        }
+        return out;
+    };
+    let file = std::fs::File::open(path).expect("open the photo");
+    let mut bytes = Vec::new();
+    let t = Instant::now();
+    let header =
+        photo::convert(std::io::BufReader::new(file), &mut bytes).expect("convert the photo");
+    println!(
+        "         {}: converted in {} ms (orientation {})",
+        path.display(),
+        t.elapsed().as_millis(),
+        header.orientation
+    );
+    let (w, h) = (usize::from(header.width), usize::from(header.height));
+    for (i, px) in bytes[photo::HEADER_BYTES..photo::HEADER_BYTES + photo::PIXEL_BYTES]
+        .chunks_exact(2)
+        .enumerate()
+    {
+        let (x, y) = photo::upright(header.orientation, w, h, i % w, i / w);
+        out[y * W + x] = Rgb565Pixel(u16::from_le_bytes([px[0], px[1]]));
+    }
+    out
+}
+
 fn write_png(path: &Path, buf: &[Rgb565Pixel]) {
     let file = std::fs::File::create(path).expect("create PNG");
     let mut enc = png::Encoder::new(std::io::BufWriter::new(file), W as u32, H as u32);
@@ -514,6 +787,10 @@ fn main() {
         .map_or(Language::default(), |code| {
             Language::from_code(code).expect("a language of wakey-core/lang")
         });
+    let photo = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--photo="))
+        .map(PathBuf::from);
     args.retain(|a| !a.starts_with("--"));
     let mut args = args.into_iter();
     let out = PathBuf::from(args.next().unwrap_or_else(|| "target/ui-preview".into()));
@@ -522,11 +799,13 @@ fn main() {
 
     let p = Preview::new(language.texts(), out, names, by_line);
     clock_scenes(&p);
+    photo_scenes(&p, photo.as_deref());
     alarm_list_scenes(&p);
     alarm_page_scenes(&p);
     sound_page_scenes(&p);
     name_page_scenes(&p);
     settings_scenes(&p);
+    photo_grid_scenes(&p);
     umlaut_scenes(&p);
 }
 
@@ -634,6 +913,27 @@ fn clock_scenes(p: &Preview) {
         println!("         sky {name}: sun at {elevation:.1}°");
         p.shot(&format!("0-clock-sky-{name}"));
     }
+}
+
+/// The clock face over a photo: the sky fading out over it, then gone.
+fn photo_scenes(p: &Preview, jpeg: Option<&Path>) {
+    if !p.names.is_empty() && !p.names.iter().any(|n| n.starts_with("0-clock-photo")) {
+        return;
+    }
+    let ui = &p.ui;
+    let clock = ui.global::<Clock>();
+    *p.photo.borrow_mut() = Some(photo_picture(jpeg));
+    clock.set_time(chars("06:12"));
+    ui.set_page(Page::Clock);
+    clock.set_sky_alpha(0.5);
+    p.run(500);
+    p.shot("0-clock-photo-fading");
+    clock.set_sky_alpha(0.0);
+    p.run(500);
+    p.shot("0-clock-photo");
+    clock.set_sky_alpha(1.0);
+    p.run(100);
+    *p.photo.borrow_mut() = None;
 }
 
 fn alarm_list_scenes(p: &Preview) {
@@ -921,6 +1221,35 @@ fn settings_scenes(p: &Preview) {
     ]));
     p.settle();
     p.shot("5-settings-about");
+    settings.set_tab(SettingsTab::Photos);
+    settings.set_rows(rows(&[]));
+    settings.set_photos_on(true);
+    settings.set_photos_change(1);
+    let items: Vec<SharedString> = [1, 5, 15]
+        .iter()
+        .map(|m| n(&t.minutes, m).into())
+        .chain(std::iter::once(n(&t.hours, &1).into()))
+        .collect();
+    settings.set_photos_change_items(ModelRc::new(VecModel::from(items)));
+    settings.set_photos_count(n(&t.photos_count, &12).into());
+    let strip: Vec<slint::Image> = PHOTO_COLOURS[..4]
+        .iter()
+        .map(|&(a, b)| gradient(182, 102, a, b))
+        .collect();
+    settings.set_photos_strip(ModelRc::new(VecModel::from(strip)));
+    settings.set_photos_more(8);
+    settings.set_photos_now(0);
+    settings.set_photos_note(t.photos_airdrop.as_str().into());
+    p.settle();
+    p.shot("5-settings-photos");
+    settings.set_photos_on(false);
+    settings.set_photos_count(t.photos_none.as_str().into());
+    settings.set_photos_strip(ModelRc::new(VecModel::from(Vec::<slint::Image>::new())));
+    settings.set_photos_more(0);
+    settings.set_photos_now(-1);
+    settings.set_photos_note(fill(&t.photos_refused, &[("name", &"IMG_0042.HEIC")]).into());
+    p.settle();
+    p.shot("5-settings-photos-refused");
 }
 
 /// Umlauts at 40 px on the other pages: a glyph not embedded shows here.

@@ -104,7 +104,10 @@ impl LineBufferProvider for PpaLines<'_> {
         render_fn: impl FnOnce(&mut [Self::TargetPixel]),
     ) {
         let x0 = range.start;
-        let px = self.rot.line(line, range);
+        let px = self.rot.line(line, range.clone());
+        // The picture behind the UI, if one is shown (Slint leaves the line
+        // as it is where the window's background is transparent).
+        super::backdrop::fill(line, range, px);
         // SAFETY: Rgb565Pixel is #[repr(transparent)] over u16.
         render_fn(unsafe { core::slice::from_raw_parts_mut(px.as_mut_ptr().cast(), px.len()) });
         dim::apply(px, x0, line);

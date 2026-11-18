@@ -1331,6 +1331,10 @@ fn render_window_frame_by_line(
     let mut background_color = TargetPixel::background();
     // FIXME gradient
     TargetPixel::blend(&mut background_color, background.color().into());
+    // wakey patch: a fully transparent window background leaves each line
+    // as the `LineBufferProvider` hands it over (a picture behind the UI:
+    // the firmware's `ui::backdrop`), instead of filling it with black.
+    let keep_line = background.color().alpha() == 0;
 
     while scene.current_line < to_draw_tr.origin.y_length() + to_draw_tr.size.height_length() {
         for r in &scene.current_line_ranges {
@@ -1352,7 +1356,9 @@ fn render_window_frame_by_line(
                     let items = match first_cover {
                         Some(i) => &items[..=i],
                         None => {
-                            line_buffer.fill(background_color);
+                            if !keep_line {
+                                line_buffer.fill(background_color);
+                            }
                             items
                         }
                     };

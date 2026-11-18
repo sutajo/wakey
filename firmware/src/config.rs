@@ -10,7 +10,7 @@ use crate::board::sd;
 use std::io;
 use std::sync::Mutex;
 use wakey_core::alarm::{self, AlarmConfig};
-pub use wakey_core::config::{Config, TidalConfig, TidalSession, WifiConfig};
+pub use wakey_core::config::{BackgroundConfig, Config, TidalConfig, TidalSession, WifiConfig};
 
 pub const FILE: &str = "config.json";
 
@@ -104,6 +104,14 @@ fn recover(path: &std::path::Path) -> Option<Config> {
 pub fn save_alarms(alarms: &[AlarmConfig]) -> io::Result<()> {
     rewrite(|old| Config::with_alarms(old, alarms))?;
     log::info!("config: alarms saved to {FILE}");
+    Ok(())
+}
+
+/// Writes the `background` section into `config.json`, keeping the rest
+/// of the file.
+pub fn save_background(background: &BackgroundConfig) -> io::Result<()> {
+    rewrite(|old| Config::with_background(old, background))?;
+    log::info!("config: background saved to {FILE}");
     Ok(())
 }
 

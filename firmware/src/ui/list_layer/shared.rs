@@ -1,63 +1,118 @@
-//! Two list layers on one set of buffers.
+//! Several list layers on one set of buffers, and the backdrop.
 
-use super::{ListLayer, ListSource};
+use super::{Buffers, ListLayer, ListSource};
 use crate::display::ppa::{PpaRotator, Target};
+use crate::ui::backdrop;
 use crate::ui::input::TouchEvent;
 use crate::ui::render_loop::{FrameHook, Route};
 use core::ops::Range;
+use std::rc::Rc;
 
-/// Two list layers whose pages are never on screen together, sharing one
-/// set of buffers ([`ListLayer::new_in`]): the one shown owns them (with
-/// neither shown, `a`, so its rows are ready when its page opens). A new
-/// owner renders its rows again.
-pub struct SharedLayers<A: ListSource, B: ListSource> {
-    a: ListLayer<A>,
-    b: ListLayer<B>,
-    /// `b` owns the buffers.
-    b_owns: bool,
+/// A list layer as [`SharedLayers`] handles it, whatever its rows.
+pub trait SharedLayer: FrameHook {
+    /// The list's page is on screen.
+    fn is_shown(&self) -> bool;
+    /// Another user drew into the buffers: everything is rendered again.
+    fn invalidate(&mut self);
+    fn buffers(&self) -> Rc<Buffers>;
 }
 
-impl<A: ListSource, B: ListSource> SharedLayers<A, B> {
-    pub fn new(a: ListLayer<A>, b: ListLayer<B>) -> Self {
+impl<S: ListSource> SharedLayer for ListLayer<S> {
+    fn is_shown(&self) -> bool {
+        ListLayer::is_shown(self)
+    }
+
+    fn invalidate(&mut self) {
+        ListLayer::invalidate(self);
+    }
+
+    fn buffers(&self) -> Rc<Buffers> {
+        ListLayer::buffers(self)
+    }
+}
+
+/// List layers whose pages are never on screen together, sharing one set
+/// of buffers ([`ListLayer::new_in`]): the one shown owns them (with none
+/// shown, the first, so its rows are ready when its page opens). A new
+/// owner renders its rows again.
+///
+/// With no list shown, the ring is lent to the backdrop while it wants a
+/// picture (the clock face's photos); a list's page takes it back.
+pub struct SharedLayers {
+    layers: Vec<Box<dyn SharedLayer>>,
+    /// The layer that owns the buffers.
+    owner: usize,
+    /// The ring is the backdrop's.
+    lent: bool,
+    /// A layer still draws (one whose page went away mid-scroll): the ring
+    /// is not lent yet.
+    busy: bool,
+}
+
+impl SharedLayers {
+    /// `layers` share the first one's buffers.
+    pub fn new(layers: Vec<Box<dyn SharedLayer>>) -> Self {
+        let (buf, pixels) = layers[0].buffers().ring_memory();
+        backdrop::register_ring(buf, pixels);
         Self {
-            a,
-            b,
-            b_owns: false,
+            layers,
+            owner: 0,
+            lent: false,
+            busy: false,
         }
     }
 
-    /// Hands the buffers to the layer shown (else `a`).
+    /// Hands the buffers to the layer shown (else the first), or the ring
+    /// to the backdrop.
     fn claim(&mut self) {
-        let b = self.b.is_shown();
-        if b != self.b_owns {
-            self.b_owns = b;
-            if b {
-                self.b.invalidate();
+        // The app may have taken it itself (`backdrop::take_now`).
+        if backdrop::lent() && !self.lent {
+            self.lent = true;
+        }
+        let shown = self.layers.iter().position(|l| l.is_shown());
+        let lend = shown.is_none() && backdrop::wanted() && (self.lent || !self.busy);
+        let owner = shown.unwrap_or(0);
+        if lend != self.lent {
+            self.lent = lend;
+            if lend {
+                let (buf, pixels) = self.layers[0].buffers().ring_memory();
+                backdrop::lend(buf, pixels);
             } else {
-                self.a.invalidate();
+                backdrop::reclaim();
+                // Its rows are gone: rendered again by whoever owns it now.
+                self.owner = owner;
+                self.layers[owner].invalidate();
+                return;
             }
         }
+        if lend {
+            return;
+        }
+        if owner != self.owner {
+            self.owner = owner;
+            self.layers[owner].invalidate();
+        }
     }
 
-    fn owner(&mut self) -> &mut dyn FrameHook {
-        if self.b_owns {
-            &mut self.b
-        } else {
-            &mut self.a
-        }
+    fn owner(&mut self) -> &mut dyn SharedLayer {
+        self.layers[self.owner].as_mut()
     }
 }
 
-impl<A: ListSource, B: ListSource> FrameHook for SharedLayers<A, B> {
+impl FrameHook for SharedLayers {
     fn active(&mut self) -> bool {
-        // Both: one whose page went away mid-scroll hands back.
-        let (a, b) = (self.a.active(), self.b.active());
+        // All of them: one whose page went away mid-scroll hands back.
+        let active: Vec<bool> = self.layers.iter_mut().map(|l| l.active()).collect();
+        self.busy = active.iter().any(|&a| a);
         self.claim();
-        if self.b_owns { b } else { a }
+        !self.lent && active[self.owner]
     }
 
     fn pointer(&mut self, ev: &TouchEvent) -> Route {
         self.claim();
+        if self.lent {
+            return Route::Slint;
+        }
         self.owner().pointer(ev)
     }
 
@@ -74,11 +129,14 @@ impl<A: ListSource, B: ListSource> FrameHook for SharedLayers<A, B> {
     }
 
     fn overlaps(&mut self, x: Range<usize>, y: Range<usize>) -> bool {
-        self.owner().overlaps(x, y)
+        !self.lent && self.owner().overlaps(x, y)
     }
 
     fn idle_work(&mut self, rot: &mut PpaRotator) -> bool {
         self.claim();
+        if self.lent {
+            return backdrop::idle_work();
+        }
         self.owner().idle_work(rot)
     }
 }

@@ -32,7 +32,7 @@ pub fn corner_alpha(radius: usize) -> Vec<u8> {
 }
 
 /// `bg` over `px` (RGB565) with weight `a` of 16.
-fn blend565(px: u16, bg: u16, a: u8) -> u16 {
+pub(super) fn blend565(px: u16, bg: u16, a: u8) -> u16 {
     let a = u32::from(a);
     let mix = |shift: u32, mask: u32| {
         let p = (u32::from(px) >> shift) & mask;

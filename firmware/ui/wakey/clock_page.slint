@@ -4,6 +4,10 @@
 // other than the digits is translucent white, readable on any sky. A tap
 // fades in a cogwheel at the top right for 10 s: the way to the settings.
 //
+// With photos on (settings), a photo takes the sky's place: the firmware
+// draws it behind the page (`ui::backdrop`), and the sky fades out over it
+// (`sky-alpha`); the window's background is transparent then.
+//
 // The time is one string ("07:38"), drawn one character per item, each as
 // wide as its glyph: the spacing is the font's, and a changed digit rolls
 // (the old one up and out, the new one up from below) without touching the
@@ -36,6 +40,9 @@ export global Clock {
     in property <color> sky-bottom: #45208e;
     // The horizon is too light for white text: the bottom line is dark.
     in property <bool> bottom-light;
+    // How much of the sky covers the photo behind the page: 1 no photo,
+    // 0 only the photo (set step by step for a fade).
+    in property <float> sky-alpha: 1;
     // The alarm, and the snoozes still allowed.
     in property <AlarmPhase> alarm-phase;
     in property <int> snoozes-left: 0;
@@ -56,7 +63,10 @@ export component ClockPage inherits Rectangle {
     width: 1280px;
     height: 720px;
 
-    background: @linear-gradient(180deg, Clock.sky-top 0%, Clock.sky-upper 25%, Clock.sky-middle 50%, Clock.sky-lower 75%, Clock.sky-bottom 100%);
+    property <float> a: Clock.sky-alpha;
+    background: @linear-gradient(180deg, Clock.sky-top.with-alpha(root.a) 0%, Clock.sky-upper.with-alpha(root.a) 25%, Clock.sky-middle.with-alpha(root.a) 50%, Clock.sky-lower.with-alpha(root.a) 75%, Clock.sky-bottom.with-alpha(root.a) 100%);
+    // A photo is darkened when converted: the bottom line stays white.
+    property <bool> bottom-light: Clock.bottom-light && Clock.sky-alpha >= 0.5;
 
     property <bool> ringing: Clock.alarm-phase == AlarmPhase.ringing;
     property <bool> idle: Clock.alarm-phase == AlarmPhase.idle;
@@ -153,8 +163,8 @@ export component ClockPage inherits Rectangle {
     // Bottom middle: the next alarm, white on a dark horizon, dark on a
     // light one. Touching it opens the alarm list (the slide starts at
     // once).
-    property <color> alarm-color: Clock.bottom-light ? Theme.background.with-alpha(0.72) : root.soft;
-    property <color> symbol-color: Clock.bottom-light ? Theme.accent-dark : Theme.accent;
+    property <color> alarm-color: root.bottom-light ? Theme.background.with-alpha(0.72) : root.soft;
+    property <color> symbol-color: root.bottom-light ? Theme.accent-dark : Theme.accent;
     if root.idle: HorizontalLayout {
         x: 0;
         y: parent.height - 104px;
@@ -192,8 +202,8 @@ export component ClockPage inherits Rectangle {
         }
     }
 
-    // Top right: the cogwheel, in the bottom line's colour (the top of the
-    // sky is dark at any time of day). Touching it opens the settings (the
+    // Top right: the cogwheel, in the date's translucent white (the top of
+    // the sky is dark at any time of day). Touching it opens the settings (the
     // slide starts at once).
     if root.cog-alpha > 0: Icon {
         kind: IconKind.settings;

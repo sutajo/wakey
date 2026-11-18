@@ -1,0 +1,317 @@
+// The photos on the card for the clock face, as a grid of thumbnails
+// (from the settings' Photos tab, "Show all"). A tap selects a photo or
+// lets it go: selected ones have an amber frame inside their edge. "Delete"
+// at the top right works once one is selected, and asks first.
+//
+// ┌ ‹ Settings ─────── 3 of 16 selected ───────── [Delete] ┐
+// │ [▣][ ][▣][ ]                                           │
+// │ [ ][▣][ ][ ]                                           │
+// └────────────────────────────────────────────────────────┘
+//
+// The grid is the list layer's (`src/app/photo_page.rs`), in its mode that
+// always shows the list: one row of four tiles at a time is rendered by
+// `PhotoRowItem` in an offscreen window, so only that row's thumbnails are
+// images in memory; this page leaves the grid's area blank and the layer
+// passes the taps on. While the question shows, the layer draws nothing.
+
+import { Lang } from "lang.slint";
+import { Theme, BackButton, Button, ButtonKind, Icon, IconKind } from "theme.slint";
+
+export enum PhotoTileKind {
+    // A converted photo: its thumbnail.
+    photo,
+    // Still being converted.
+    preparing,
+    // Arriving by AirDrop (`progress`).
+    receiving,
+    // Could not be converted.
+    failed,
+    // The last tile: how to add photos.
+    add,
+}
+
+export struct PhotoTile {
+    kind: PhotoTileKind,
+    // The thumbnail (`photo`), upright.
+    image: image,
+    selected: bool,
+    // The photo on the clock face now.
+    now: bool,
+    // The file's name (`receiving`, `failed`).
+    name: string,
+    // How far it arrived (`receiving`), 0–1, and that as a text.
+    progress: float,
+    progress-text: string,
+}
+
+// Where the grid is and its tiles' shape, read by the list layer too.
+export global PhotoGridLayout {
+    out property <length> x: 40px;
+    out property <length> y: 132px;
+    out property <length> width: 1200px;
+    out property <length> height: 588px;
+    out property <int> columns: 4;
+    out property <length> gap: 24px;
+    // 16:9, as the screen (the thumbnails' size, `wakey_core::photo`).
+    out property <length> tile-width: (self.width - (self.columns - 1) * self.gap) / self.columns;
+    out property <length> tile-height: 159px;
+    // A row of tiles and the gap below it.
+    out property <length> pitch: self.tile-height + self.gap;
+    out property <length> radius: 16px;
+    // How far a finger moves before the touch counts as a scroll.
+    out property <length> slop: 12px;
+}
+
+// Set from Rust (`src/app/photo_page.rs`).
+export global PhotoGrid {
+    // "16 photos", "3 of 16 selected".
+    in property <string> title;
+    in property <bool> can-delete;
+    // Whether the question before deleting shows, and its text.
+    in property <bool> confirming;
+    in property <string> question;
+    // Caps over a tile's rounded corners (Slint clips rectangles only): the
+    // page background outside the rounding.
+    in property <image> corner-tl;
+    in property <image> corner-tr;
+    in property <image> corner-bl;
+    in property <image> corner-br;
+    callback back();
+    // "Delete": asks first.
+    callback delete();
+    callback cancel();
+    callback confirm();
+}
+
+component Tile inherits Rectangle {
+    in property <PhotoTile> tile;
+    property <length> r: PhotoGridLayout.radius;
+    width: PhotoGridLayout.tile-width;
+    height: PhotoGridLayout.tile-height;
+    border-radius: root.tile.kind == PhotoTileKind.photo ? 0 : root.r;
+    background: root.tile.kind == PhotoTileKind.add ? Theme.background : Theme.card;
+    border-width: root.tile.kind == PhotoTileKind.add ? 2px : 0;
+    border-color: Theme.outline;
+
+    if root.tile.kind == PhotoTileKind.photo: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.tile.image;
+    }
+    // Selected: the frame inside the edge, so the gap between two selected
+    // tiles stays dark.
+    if root.tile.selected: Rectangle {
+        border-radius: root.r;
+        border-width: 6px;
+        border-color: Theme.accent;
+    }
+    if root.tile.now: Rectangle {
+        x: 12px;
+        y: parent.height - self.height - 12px;
+        width: now.preferred-width + 32px;
+        height: 44px;
+        border-radius: 22px;
+        background: Theme.accent;
+        now := Text {
+            text: Lang.labels.tile-now;
+            font-size: 30px;
+            color: Theme.background;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if root.tile.kind == PhotoTileKind.preparing: Text {
+        x: 16px;
+        y: 16px;
+        text: Lang.labels.tile-preparing;
+        font-size: 30px;
+        color: Theme.text;
+    }
+    if root.tile.kind == PhotoTileKind.receiving: Rectangle {
+        Text {
+            x: 16px;
+            y: 16px;
+            width: parent.width - 32px;
+            text: root.tile.name;
+            font-size: 30px;
+            color: Theme.text-dim;
+            overflow: elide;
+        }
+        Text {
+            x: 16px;
+            y: parent.height - self.height - 28px;
+            text: root.tile.progress-text;
+            font-size: 30px;
+            color: Theme.text;
+        }
+        // Rounded at the tile's corners (Slint clips rectangles only).
+        Rectangle {
+            x: 0;
+            y: parent.height - self.height;
+            width: parent.width * clamp(root.tile.progress, 0, 1);
+            height: 10px;
+            border-bottom-left-radius: root.r;
+            border-bottom-right-radius: root.tile.progress >= 0.99 ? root.r : 0;
+            background: Theme.accent;
+        }
+    }
+    if root.tile.kind == PhotoTileKind.failed: Rectangle {
+        Rectangle {
+            x: 16px;
+            y: 16px;
+            width: 44px;
+            height: 44px;
+            border-radius: 22px;
+            background: Theme.error;
+            Icon {
+                kind: IconKind.cross;
+                x: 7px;
+                y: 7px;
+                width: 30px;
+                height: 30px;
+                color: Theme.text;
+            }
+        }
+        Text {
+            x: 76px;
+            y: 16px;
+            height: 44px;
+            text: Lang.labels.tile-failed;
+            font-size: 30px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            x: 16px;
+            y: parent.height - self.height - 16px;
+            width: parent.width - 32px;
+            text: root.tile.name;
+            font-size: 30px;
+            color: Theme.text-dim;
+            overflow: elide;
+        }
+    }
+    if root.tile.kind == PhotoTileKind.add: Rectangle {
+        Icon {
+            kind: IconKind.plus;
+            x: (parent.width - self.width) / 2;
+            y: 34px;
+            width: 40px;
+            height: 40px;
+            color: Theme.text-dim;
+        }
+        Text {
+            y: 86px;
+            width: parent.width;
+            text: Lang.labels.tile-add;
+            font-size: 30px;
+            color: Theme.text-dim;
+            horizontal-alignment: center;
+        }
+    }
+    // Over a photo: its rounded corners.
+    if root.tile.kind == PhotoTileKind.photo: Rectangle {
+        Image { x: 0; y: 0; width: root.r; height: root.r; source: PhotoGrid.corner-tl; }
+        Image { x: parent.width - root.r; y: 0; width: root.r; height: root.r; source: PhotoGrid.corner-tr; }
+        Image { x: 0; y: parent.height - root.r; width: root.r; height: root.r; source: PhotoGrid.corner-bl; }
+        Image { x: parent.width - root.r; y: parent.height - root.r; width: root.r; height: root.r; source: PhotoGrid.corner-br; }
+    }
+}
+
+// One row of tiles as the list layer renders it into its ring (shown by a
+// second `AppWindow` in an offscreen window: `Page.photo-list-row`).
+export component PhotoRowItem inherits Rectangle {
+    in property <[PhotoTile]> tiles;
+    width: PhotoGridLayout.width;
+    height: PhotoGridLayout.pitch;
+    background: Theme.background;
+    for tile[i] in root.tiles: Tile {
+        x: i * (PhotoGridLayout.tile-width + PhotoGridLayout.gap);
+        y: 0;
+        tile: tile;
+    }
+}
+
+export component PhotosPage inherits Rectangle {
+    width: 1280px;
+    height: 720px;
+    background: Theme.background;
+
+    TouchArea { }
+
+    BackButton {
+        x: 24px;
+        y: 20px;
+        width: 380px;
+        text: Lang.labels.settings;
+        clicked => { PhotoGrid.back(); }
+    }
+    Text {
+        x: 420px;
+        y: 20px;
+        width: parent.width - 2 * 420px;
+        height: 88px;
+        text: PhotoGrid.title;
+        font-size: 40px;
+        color: Theme.text;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    Button {
+        x: parent.width - self.width - 24px;
+        y: 20px;
+        width: 260px;
+        kind: ButtonKind.danger;
+        icon: IconKind.trash;
+        text: Lang.labels.delete;
+        enabled: PhotoGrid.can-delete;
+        clicked => { PhotoGrid.delete(); }
+    }
+
+    // The question: over everything, the grid hidden behind it.
+    if PhotoGrid.confirming: Rectangle {
+        background: Theme.background.with-alpha(0.9);
+        TouchArea { }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 200px;
+            width: 700px;
+            height: 320px;
+            border-radius: 28px;
+            background: Theme.card;
+            Text {
+                x: 40px;
+                y: 40px;
+                width: parent.width - 80px;
+                text: PhotoGrid.question;
+                font-size: 40px;
+                color: Theme.text;
+            }
+            Text {
+                x: 40px;
+                y: 104px;
+                width: parent.width - 80px;
+                text: Lang.labels.photos-removed;
+                font-size: 30px;
+                color: Theme.text-dim;
+                wrap: word-wrap;
+            }
+            Button {
+                x: 40px;
+                y: parent.height - self.height - 40px;
+                width: (parent.width - 80px - 24px) / 2;
+                text: Lang.labels.cancel;
+                clicked => { PhotoGrid.cancel(); }
+            }
+            Button {
+                x: parent.width - self.width - 40px;
+                y: parent.height - self.height - 40px;
+                width: (parent.width - 80px - 24px) / 2;
+                kind: ButtonKind.danger;
+                text: Lang.labels.delete;
+                clicked => { PhotoGrid.confirm(); }
+            }
+        }
+    }
+}
