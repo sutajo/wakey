@@ -203,7 +203,8 @@ impl Player {
         // above the UI task's (1). 64 KiB of stack in PSRAM: symphonia's
         // MP4 reader and AAC decoder overflow 8 KiB (stack protection
         // fault in `MediaSourceStream::refill_buffer`).
-        Thread::new(c"decoder", 64 * 1024)
+        let ring_on_fail = ring.clone();
+        let spawned = Thread::new(c"decoder", 64 * 1024)
             .core(Core::Core1)
             .stack_in_psram()
             .spawn(move || {
@@ -216,8 +217,13 @@ impl Player {
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 ring.playing.store(false, Ordering::Release);
-            })
-            .expect("decoder thread");
+            });
+        // Without memory for its stack (PSRAM nearly used up, e.g. by a
+        // TIDAL download) nothing plays, instead of the firmware stopping.
+        if let Err(e) = spawned {
+            log::error!("player: no decoder thread: {e}; nothing plays");
+            ring_on_fail.playing.store(false, Ordering::Release);
+        }
     }
 }
 
