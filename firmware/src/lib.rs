@@ -28,6 +28,7 @@ pub mod app;
 pub mod audio;
 pub mod board;
 pub mod c6;
+mod card_writer;
 pub mod clock;
 pub mod config;
 pub mod display;

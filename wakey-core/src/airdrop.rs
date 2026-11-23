@@ -301,11 +301,14 @@ pub enum Event {
     /// A transfer ended; the files kept (their names), and why not all.
     /// `refused`: files of a type the clock does not use (a HEIC photo, a
     /// PDF), by their names as received; companions and hidden files are
-    /// not counted.
+    /// not counted. `lost`: files it would have kept that did not arrive
+    /// whole or could not be written (by the names they would have had):
+    /// to send again.
     Finished {
         kept: Vec<String>,
         error: Option<String>,
         refused: Vec<String>,
+        lost: Vec<String>,
     },
 }
 
@@ -330,6 +333,18 @@ pub struct Receiver<S: Store> {
     in_transfer: bool,
     /// Files of this transfer of a type not used.
     refused: Vec<String>,
+    /// Files of this transfer not kept: [`Event::Finished`]'s `lost`.
+    lost: Vec<String>,
+    /// The other files' names of this transfer without their extensions
+    /// (lower case): a video named as one of them is a Live Photo's.
+    stems: Vec<String>,
+}
+
+/// `name`'s stem in lower case, and whether it is a QuickTime video (a
+/// Live Photo's video comes as `IMG_1234.MOV` beside `IMG_1234.JPG`).
+fn stem_and_video(name: &str) -> (String, bool) {
+    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
+    (stem.to_lowercase(), ext.eq_ignore_ascii_case("mov"))
 }
 
 impl<S: Store> Receiver<S> {
@@ -341,6 +356,8 @@ impl<S: Store> Receiver<S> {
             error: None,
             in_transfer: false,
             refused: Vec::new(),
+            lost: Vec::new(),
+            stems: Vec::new(),
         }
     }
 
@@ -372,6 +389,7 @@ impl<S: Store> Receiver<S> {
             Err(e) => format!("{name}: {e}"),
         };
         self.store.discard(&name);
+        self.lost.push(name);
         self.fail(why);
     }
 
@@ -384,6 +402,8 @@ impl<S: Store> Receiver<S> {
         self.error = None;
         self.in_transfer = false;
         self.refused.clear();
+        self.lost.clear();
+        self.stems.clear();
     }
 
     pub fn frame(&mut self, frame: Frame) -> Event {
@@ -400,12 +420,20 @@ impl<S: Store> Receiver<S> {
                     self.in_transfer = true;
                     self.error = None;
                     self.refused.clear();
+                    self.lost.clear();
+                    self.stems.clear();
                 }
                 self.close_current();
                 let stored = stored_name(&name);
                 let base = nfc(name.rsplit(['/', '\\']).next().unwrap_or(&name).trim());
-                if stored.is_none() && !base.is_empty() && !base.starts_with('.') {
-                    self.refused.push(base);
+                if !base.is_empty() && !base.starts_with('.') {
+                    let (stem, video) = stem_and_video(&base);
+                    if !video {
+                        self.stems.push(stem);
+                    }
+                    if stored.is_none() {
+                        self.refused.push(base);
+                    }
                 }
                 let file = stored.and_then(|name| {
                     let name = unique_name(&name, |candidate| {
@@ -414,7 +442,10 @@ impl<S: Store> Receiver<S> {
                     match self.store.create(&name, size) {
                         Ok(file) => Some((name, file)),
                         Err(e) => {
+                            // Not written (no memory for its buffers, the
+                            // card): to send again, as one cut short.
                             self.fail(format!("{name}: {e}"));
+                            self.lost.push(name);
                             None
                         }
                     }
@@ -462,6 +493,7 @@ impl<S: Store> Receiver<S> {
                         let _ = self.store.close(file);
                         self.store.discard(&name);
                         self.fail(format!("{name}: {e}"));
+                        self.lost.push(name);
                         Event::None
                     }
                 }
@@ -486,6 +518,7 @@ impl<S: Store> Receiver<S> {
                 for name in self.done.drain(..) {
                     if !intact {
                         self.store.discard(&name);
+                        self.lost.push(name);
                         continue;
                     }
                     match self.store.commit(&name) {
@@ -493,13 +526,24 @@ impl<S: Store> Receiver<S> {
                         Err(e) => {
                             self.store.discard(&name);
                             error.get_or_insert(format!("{name}: {e}"));
+                            self.lost.push(name);
                         }
                     }
                 }
+                // A Live Photo's video (the photo's name, `.MOV`): dropped
+                // like the photo's companions, without a word, whichever
+                // of the two came first. A video on its own is reported.
+                let stems = std::mem::take(&mut self.stems);
+                let mut refused = std::mem::take(&mut self.refused);
+                refused.retain(|name| {
+                    let (stem, video) = stem_and_video(name);
+                    !(video && stems.contains(&stem))
+                });
                 Event::Finished {
                     kept,
                     error,
-                    refused: std::mem::take(&mut self.refused),
+                    refused,
+                    lost: std::mem::take(&mut self.lost),
                 }
             }
         }
@@ -659,7 +703,8 @@ mod tests {
             Event::Finished {
                 kept: vec!["a.m4a".into()],
                 error: None,
-                refused: vec![]
+                refused: vec![],
+                lost: vec![]
             }
         );
         assert_eq!(rx.store.files.get("a.m4a").unwrap(), b"abcd");
@@ -671,7 +716,8 @@ mod tests {
             Event::Finished {
                 kept: vec!["a 2.m4a".into()],
                 error: None,
-                refused: vec![]
+                refused: vec![],
+                lost: vec![]
             }
         );
     }
@@ -685,7 +731,8 @@ mod tests {
             Event::Finished {
                 kept: vec![],
                 error: Some("bad record".into()),
-                refused: vec![]
+                refused: vec![],
+                lost: vec!["a.m4a".into()]
             }
         );
         assert!(rx.store.files.is_empty() && rx.store.parts.is_empty());
@@ -697,13 +744,17 @@ mod tests {
         rx.frame(data(0, b"ab"));
         rx.frame(data(3, b"d")); // a frame was lost
         rx.frame(Frame::End { complete: true });
-        let Event::Finished { kept, error, .. } = rx.frame(Frame::Done {
+        let Event::Finished {
+            kept, error, lost, ..
+        } = rx.frame(Frame::Done {
             ok: true,
             why: "ok".into(),
-        }) else {
+        })
+        else {
             panic!()
         };
         assert!(kept.is_empty() && error.unwrap().contains("gap"));
+        assert_eq!(lost, vec!["b.wav".to_string()]);
         assert!(rx.store.parts.is_empty());
     }
 
@@ -730,7 +781,9 @@ mod tests {
             Event::Finished {
                 kept: vec![],
                 error: Some("a.m4a: incomplete".into()),
-                refused: vec![]
+                refused: vec![],
+                // b.m4a came whole, but not the transfer.
+                lost: vec!["a.m4a".into(), "b.m4a".into()]
             }
         );
 
@@ -755,10 +808,14 @@ mod tests {
             commit_fails: true,
             ..Mem::default()
         });
-        let Event::Finished { kept, error, .. } = transfer(&mut rx, true) else {
+        let Event::Finished {
+            kept, error, lost, ..
+        } = transfer(&mut rx, true)
+        else {
             panic!()
         };
         assert!(kept.is_empty() && error.unwrap().contains("a.m4a"));
+        assert_eq!(lost, vec!["a.m4a".to_string()]);
         assert!(rx.store.files.is_empty() && rx.store.parts.is_empty());
     }
 
@@ -782,9 +839,56 @@ mod tests {
             Event::Finished {
                 kept: vec!["IMG_1.jpg".into()],
                 error: None,
-                refused: vec!["IMG_2.HEIC".into()]
+                refused: vec!["IMG_2.HEIC".into()],
+                lost: vec![]
             }
         );
+    }
+
+    #[test]
+    fn a_live_photos_video_is_dropped_without_a_word() {
+        for order in [["IMG_7.JPG", "IMG_7.MOV"], ["IMG_7.MOV", "IMG_7.JPG"]] {
+            let mut rx = Receiver::new(Mem::default());
+            for name in order {
+                rx.frame(Frame::Begin {
+                    size: 2,
+                    name: name.into(),
+                });
+                rx.frame(data(0, b"ab"));
+                rx.frame(Frame::End { complete: true });
+            }
+            let ev = rx.frame(Frame::Done {
+                ok: true,
+                why: "ok".into(),
+            });
+            assert_eq!(
+                ev,
+                Event::Finished {
+                    kept: vec!["IMG_7.jpg".into()],
+                    error: None,
+                    refused: vec![],
+                    lost: vec![]
+                },
+                "{order:?}"
+            );
+            // Not written either.
+            assert!(rx.store.files.len() == 1 && rx.store.parts.is_empty());
+        }
+        // A video on its own is reported.
+        let mut rx = Receiver::new(Mem::default());
+        rx.frame(Frame::Begin {
+            size: 2,
+            name: "clip.mov".into(),
+        });
+        rx.frame(data(0, b"ab"));
+        rx.frame(Frame::End { complete: true });
+        let Event::Finished { refused, .. } = rx.frame(Frame::Done {
+            ok: true,
+            why: "ok".into(),
+        }) else {
+            panic!()
+        };
+        assert_eq!(refused, vec!["clip.mov".to_string()]);
     }
 
     #[test]
@@ -797,7 +901,8 @@ mod tests {
             Event::Finished {
                 kept: vec!["a.m4a".into()],
                 error: None,
-                refused: vec![]
+                refused: vec![],
+                lost: vec![]
             }
         );
     }

@@ -14,10 +14,11 @@
 
 use crate::board::{C6Link, sd};
 use crate::c6::C6;
+use crate::card_writer::{self, CardWriter};
+use esp_idf_svc::hal::cpu::Core;
 use esp_idf_svc::hal::gpio::AnyIOPin;
 use esp_idf_svc::hal::uart::{UartRxDriver, config::Config as UartConfig};
 use esp_idf_svc::hal::units::Hertz;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -53,6 +54,9 @@ static STATE: Mutex<State> = Mutex::new(State::Off);
 static FILES: AtomicU32 = AtomicU32::new(0);
 /// The files of the last transfer the clock could not use (a HEIC photo).
 static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The files of the last transfer that did not arrive whole (to be sent
+/// again).
+static LOST: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// AirDrop on (the Files tab shows) or off. The `wifi` thread follows: a
 /// Wi-Fi session under way ends first (TIDAL downloads stop and resume
@@ -60,8 +64,9 @@ static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 pub fn set_wanted(on: bool) {
     if WANTED.swap(on, Ordering::Relaxed) != on {
         if on {
-            // A file refused before is old news.
+            // A file refused or lost before is old news.
             REFUSED.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            LOST.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
         log::info!(
             "airdrop: {}",
@@ -86,6 +91,11 @@ pub fn files_version() -> u32 {
 /// The files of the last transfer that were not kept for their type.
 pub fn refused() -> Vec<String> {
     REFUSED.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The files of the last transfer that did not arrive whole.
+pub fn lost() -> Vec<String> {
+    LOST.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn set_state(s: State) {
@@ -170,6 +180,7 @@ fn receive(link: &mut C6Link) -> anyhow::Result<()> {
                     kept,
                     error,
                     refused,
+                    lost,
                 } => {
                     if let Some(e) = &error {
                         log::warn!("airdrop: not all kept: {e}");
@@ -178,15 +189,20 @@ fn receive(link: &mut C6Link) -> anyhow::Result<()> {
                         log::warn!("airdrop: not a type the clock uses: {refused:?}");
                     }
                     *REFUSED.lock().unwrap_or_else(|e| e.into_inner()) = refused;
+                    *LOST.lock().unwrap_or_else(|e| e.into_inner()) = lost;
                     if !kept.is_empty() {
                         log::info!("airdrop: kept {kept:?}");
-                        FILES.fetch_add(1, Ordering::Relaxed);
                         if kept
                             .iter()
                             .any(|n| wakey_core::airdrop::kind(n) == Some(Kind::Photo))
                         {
+                            // Their bars go on from their arrival's; the
+                            // photo list is read again before the lists
+                            // hear of new files.
+                            crate::photos::received(&kept);
                             crate::photos::scan();
                         }
+                        FILES.fetch_add(1, Ordering::Relaxed);
                     }
                     set_state(State::Ready);
                 }
@@ -234,27 +250,44 @@ impl SdStore {
     }
 }
 
+/// How a received file is written: on its own thread on core 0, so the
+/// UART is read on while the card is busy. Written inline (through a
+/// `BufWriter` from unaligned PSRAM, ~0.3 MB/s), a stall of the card longer
+/// than the 64 KiB UART buffer holds (~0.5 s at AirDrop's ~120 KB/s) lost a
+/// frame, and with it the file ("gap at …"). Eight blocks hold ~2 s more,
+/// and aligned whole blocks go by DMA, several times faster. On core 0: the
+/// SD driver keeps its core busy while the card writes, which would starve
+/// the `wifi` thread's UART reading on core 1.
+const WRITER: card_writer::Options = card_writer::Options {
+    blocks: 8,
+    core: Core::Core0,
+    priority: 2,
+};
+
 impl Store for SdStore {
-    type File = std::io::BufWriter<std::fs::File>;
+    type File = CardWriter;
 
     fn exists(&self, name: &str) -> bool {
         self.dir(name).join(name).exists() || self.part(name).exists()
     }
 
     fn create(&mut self, name: &str, _size: u32) -> std::io::Result<Self::File> {
-        Ok(std::io::BufWriter::with_capacity(
-            32 * 1024,
-            std::fs::File::create(self.part(name))?,
-        ))
+        // The blocks only from what a photo's conversion running now has
+        // not been granted (its decoder allocates as it goes, and a failed
+        // allocation stops the firmware).
+        if !crate::photos::psram_room(card_writer::BLOCK * WRITER.blocks, 0) {
+            return Err(std::io::Error::other("no memory for the write buffers now"));
+        }
+        CardWriter::open_with(&self.part(name), 0, WRITER)
     }
 
     fn write(&mut self, file: &mut Self::File, bytes: &[u8]) -> std::io::Result<()> {
-        file.write_all(bytes)
+        file.write(bytes)
     }
 
-    fn close(&mut self, mut file: Self::File) -> std::io::Result<()> {
-        file.flush()?;
-        file.into_inner().map_err(|e| e.into_error())?.sync_all()
+    fn close(&mut self, file: Self::File) -> std::io::Result<()> {
+        // Writes the rest and syncs.
+        file.finish()
     }
 
     fn commit(&mut self, name: &str) -> std::io::Result<()> {

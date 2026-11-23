@@ -3,10 +3,10 @@
 //! writer.
 
 use super::Tidal;
-use super::card_writer::{BLOCK, CardWriter};
 use super::session::{Error, Result};
 use super::store;
 use crate::board::sd;
+use crate::card_writer::{BLOCK, CardWriter};
 use crate::http;
 use std::cell::Cell;
 use std::collections::VecDeque;

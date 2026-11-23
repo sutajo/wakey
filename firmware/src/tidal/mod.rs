@@ -30,7 +30,6 @@
 //! The state is shared with the UI thread ([`Tidal::state`]); the work runs
 //! on the `wifi` thread.
 
-mod card_writer;
 mod download;
 mod growing;
 mod playlist;
