@@ -7,10 +7,11 @@
 //! The Photos tab sets the clock face's background (`app::background`):
 //! photos on or off and how often they change (saved in `config.json`),
 //! and the first photos as a strip that opens the photo grid
-//! (`app::photo_page`). While it is shown, AirDrop takes photos.
+//! (`app::photo_page`), those still being prepared with how far they are.
+//! While it is shown, AirDrop takes photos.
 
 use super::background::CHANGE_MIN;
-use super::screens::{AppWindow, Clock, Page, SettingRow, Settings, SettingsTab};
+use super::screens::{AppWindow, Clock, Page, PhotoStripItem, SettingRow, Settings, SettingsTab};
 use super::{Ctx, show_page, texts};
 use crate::airdrop;
 use crate::net::{Status, Wifi};
@@ -125,24 +126,21 @@ fn fill_photos(window: &AppWindow, ctx: &Ctx) {
         .min_by_key(|(_, m)| m.abs_diff(cfg.change_min))
         .map_or(0, |(i, _)| i as i32);
     let n = strip(window);
-    let pending = crate::photos::pending();
     let count = match n {
         0 => t.photos_none.clone(),
         1 => t.photos_one.clone(),
         n => fill(&t.photos_count, &[("n", &n)]),
     };
     let refused = airdrop::refused();
+    // A photo of the last transfer cut short (a sound lost is the Files
+    // tab's note).
+    let photo_lost = airdrop::lost()
+        .iter()
+        .any(|n| wakey_core::airdrop::kind(n) == Some(wakey_core::airdrop::Kind::Photo));
     let failed = crate::photos::failed();
+    // An arriving photo shows in the strip, not here.
     let note = match airdrop::state() {
-        airdrop::State::Receiving(p) => {
-            let percent = u64::from(p.got) * 100 / u64::from(p.size.max(1));
-            fill(
-                &t.photos_receiving,
-                &[("name", &p.name), ("percent", &percent)],
-            )
-        }
-        _ if pending == 1 => t.photos_preparing_one.clone(),
-        _ if pending > 0 => fill(&t.photos_preparing, &[("n", &pending)]),
+        _ if photo_lost => t.photos_transfer_failed.clone(),
         _ if !refused.is_empty() => {
             let name = &refused[0];
             let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
@@ -158,7 +156,9 @@ fn fill_photos(window: &AppWindow, ctx: &Ctx) {
         _ if !failed.is_empty() => fill(&t.photos_failed, &[("n", &failed.len())]),
         airdrop::State::Starting => all.airdrop.starting.clone(),
         airdrop::State::Failed => all.airdrop.failed.clone(),
-        airdrop::State::Ready | airdrop::State::Off => t.photos_airdrop.clone(),
+        airdrop::State::Ready | airdrop::State::Receiving(_) | airdrop::State::Off => {
+            t.photos_airdrop.clone()
+        }
     };
     if s.get_photos_change_items().row_count() == 0 {
         let items: Vec<slint::SharedString> = CHANGE_MIN
@@ -193,60 +193,153 @@ const STRIP: usize = 4;
 const STRIP_W: usize = 182;
 const STRIP_H: usize = 102;
 
+/// What the strip was made for: the photos' and AirDrop's versions, the
+/// photo on the clock, the conversions waiting and the photo arriving; the
+/// number of photos then, and what each item's bar follows (it moves
+/// without a new strip).
+#[derive(Clone)]
+struct StripAt {
+    key: (u32, u32, Option<std::path::PathBuf>, u32, Option<String>),
+    count: usize,
+    live: Vec<Live>,
+}
+
+/// What a strip item's bar follows.
+#[derive(Clone)]
+enum Live {
+    /// A thumbnail: no bar.
+    Still,
+    /// The photo arriving by AirDrop.
+    Arriving,
+    /// A photo being prepared (its name).
+    Preparing(String),
+}
+
 thread_local! {
-    /// What the strip shows: the photos' version and the photo on the clock
-    /// it was made for, and the number of photos then.
-    static STRIP_AT: std::cell::RefCell<Option<(u32, Option<std::path::PathBuf>, usize)>> =
-        const { std::cell::RefCell::new(None) };
+    static STRIP_AT: std::cell::RefCell<Option<StripAt>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Frees the strip's thumbnails (made again when the tab shows).
 pub fn drop_strip(window: &AppWindow) {
     window
         .global::<Settings>()
-        .set_photos_strip(ModelRc::new(VecModel::from(Vec::<slint::Image>::new())));
+        .set_photos_strip(ModelRc::new(VecModel::from(Vec::<PhotoStripItem>::new())));
     STRIP_AT.with(|s| *s.borrow_mut() = None);
 }
 
-/// The strip of the first photos (read from the card only when they
-/// changed); returns how many photos there are (ready or unreadable).
-fn strip(window: &AppWindow) -> usize {
-    let version = crate::photos::version();
-    let now = super::background::current_picture();
-    if let Some((v, n_now, count)) = STRIP_AT.with(|s| s.borrow().clone())
-        && v == version
-        && n_now == now
-    {
-        return count;
+/// The photo arriving by AirDrop, if it is one.
+fn arriving() -> Option<wakey_core::airdrop::Progress> {
+    match airdrop::state() {
+        airdrop::State::Receiving(p)
+            if wakey_core::airdrop::kind(&p.name) == Some(wakey_core::airdrop::Kind::Photo) =>
+        {
+            Some(p)
+        }
+        _ => None,
     }
-    let pictures = crate::photos::pictures();
-    let mut complete = true;
-    let images: Vec<slint::Image> = pictures
+}
+
+/// How far a strip item's bar is, 0–1 (`None`: no bar).
+fn live_progress(live: &Live) -> Option<f32> {
+    let permille = match live {
+        Live::Still => return None,
+        Live::Arriving => arriving().map_or(0, |p| crate::photos::arrival_progress(&p)),
+        Live::Preparing(name) => crate::photos::progress(name),
+    };
+    Some(permille as f32 / 1000.0)
+}
+
+/// The strip of the newest photos: the one arriving by AirDrop first (a
+/// placeholder at once), then those ready or still being prepared (read
+/// from the card only when they changed; otherwise only the bars move);
+/// returns how many photos there are (also those being prepared or
+/// unreadable).
+fn strip(window: &AppWindow) -> usize {
+    use crate::photos::EntryState;
+    let s = window.global::<Settings>();
+    let arriving = arriving();
+    let key = (
+        crate::photos::version(),
+        airdrop::files_version(),
+        super::background::current_picture(),
+        crate::photos::pending(),
+        arriving.as_ref().map(|p| p.name.clone()),
+    );
+    if let Some(at) = STRIP_AT.with(|s| s.borrow().clone())
+        && at.key == key
+    {
+        let model = s.get_photos_strip();
+        for (i, live) in at.live.iter().enumerate() {
+            if let (Some(progress), Some(mut item)) = (live_progress(live), model.row_data(i))
+                && item.progress != progress
+            {
+                item.progress = progress;
+                model.set_row_data(i, item);
+            }
+        }
+        return at.count;
+    }
+    let entries = crate::photos::entries();
+    // As in the grid, without those that could not be read.
+    let shown: Vec<&crate::photos::Entry> = entries
         .iter()
-        .take(STRIP)
-        .map(|p| {
-            super::photo_page::thumbnail(p, STRIP_W, STRIP_H).unwrap_or_else(|_| {
-                complete = false;
-                slint::Image::default()
-            })
+        .filter(|e| e.state != EntryState::Failed)
+        .collect();
+    let lives = arriving
+        .iter()
+        .map(|_| Live::Arriving)
+        .chain(shown.iter().map(|e| match &e.state {
+            EntryState::Ready(_) => Live::Still,
+            _ => Live::Preparing(e.name.clone()),
+        }))
+        .take(STRIP);
+    let pictures = arriving
+        .iter()
+        .map(|_| None)
+        .chain(shown.iter().map(|e| match &e.state {
+            EntryState::Ready(p) => Some(p),
+            _ => None,
+        }));
+    let mut complete = true;
+    let mut live = Vec::new();
+    let mut now_at = -1;
+    let items: Vec<PhotoStripItem> = lives
+        .zip(pictures)
+        .enumerate()
+        .map(|(i, (l, picture))| {
+            let mut item = PhotoStripItem {
+                image: slint::Image::default(),
+                preparing: false,
+                progress: 0.0,
+            };
+            match (live_progress(&l), picture) {
+                (Some(progress), _) => {
+                    item.preparing = true;
+                    item.progress = progress;
+                }
+                (None, Some(p)) => {
+                    if Some(p) == key.2.as_ref() {
+                        now_at = i as i32;
+                    }
+                    item.image =
+                        super::photo_page::thumbnail(p, STRIP_W, STRIP_H).unwrap_or_else(|_| {
+                            complete = false;
+                            slint::Image::default()
+                        });
+                }
+                (None, None) => {}
+            }
+            live.push(l);
+            item
         })
         .collect();
-    let now_at = pictures
-        .iter()
-        .take(STRIP)
-        .position(|p| Some(p) == now.as_ref())
-        .map_or(-1, |i| i as i32);
-    let s = window.global::<Settings>();
-    s.set_photos_strip(ModelRc::new(VecModel::from(images)));
-    s.set_photos_more(pictures.len().saturating_sub(STRIP) as i32);
+    let total = shown.len() + usize::from(arriving.is_some());
+    s.set_photos_strip(ModelRc::new(VecModel::from(items)));
+    s.set_photos_more(total.saturating_sub(STRIP) as i32);
     s.set_photos_now(now_at);
+    let count = entries.len();
     // A thumbnail missing (memory short): tried again at the next tick.
-    // As the grid counts them: also those that could not be read.
-    let count = crate::photos::entries()
-        .iter()
-        .filter(|e| e.state != crate::photos::EntryState::Preparing)
-        .count();
-    STRIP_AT.with(|s| *s.borrow_mut() = complete.then_some((version, now, count)));
+    STRIP_AT.with(|s| *s.borrow_mut() = complete.then_some(StripAt { key, count, live }));
     count
 }
 

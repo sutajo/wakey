@@ -512,7 +512,6 @@ fn photo_grid_scenes(p: &Preview) {
         now: false,
         name: name.into(),
         progress: 0.0,
-        progress_text: SharedString::default(),
     };
     let tiles = |selected: &[usize]| {
         let mut tiles: Vec<PhotoTile> = PHOTO_COLOURS
@@ -526,15 +525,15 @@ fn photo_grid_scenes(p: &Preview) {
                 t
             })
             .collect();
-        tiles.push(tile(PhotoTileKind::Preparing, "IMG_0090.jpg"));
+        let mut preparing = tile(PhotoTileKind::Preparing, "IMG_0090.jpg");
+        preparing.progress = 0.35;
+        tiles.push(preparing);
         let mut receiving = tile(PhotoTileKind::Receiving, "IMG_0091.jpg");
         receiving.progress = 0.64;
-        receiving.progress_text = fill(&t.tile_receiving, &[("percent", &64)]).into();
         tiles.push(receiving);
         let mut failed = tile(PhotoTileKind::Failed, "IMG_0088.jpg");
         failed.selected = selected.contains(&14);
         tiles.push(failed);
-        tiles.push(tile(PhotoTileKind::Add, ""));
         tiles
     };
     ui.set_page(Page::Photos);
@@ -1232,10 +1231,20 @@ fn settings_scenes(p: &Preview) {
         .collect();
     settings.set_photos_change_items(ModelRc::new(VecModel::from(items)));
     settings.set_photos_count(n(&t.photos_count, &12).into());
-    let strip: Vec<slint::Image> = PHOTO_COLOURS[..4]
+    let mut strip: Vec<PhotoStripItem> = PHOTO_COLOURS[..4]
         .iter()
-        .map(|&(a, b)| gradient(182, 102, a, b))
+        .map(|&(a, b)| PhotoStripItem {
+            image: gradient(182, 102, a, b),
+            preparing: false,
+            progress: 0.0,
+        })
         .collect();
+    // One still being prepared.
+    strip[2] = PhotoStripItem {
+        image: slint::Image::default(),
+        preparing: true,
+        progress: 0.35,
+    };
     settings.set_photos_strip(ModelRc::new(VecModel::from(strip)));
     settings.set_photos_more(8);
     settings.set_photos_now(0);
@@ -1244,7 +1253,7 @@ fn settings_scenes(p: &Preview) {
     p.shot("5-settings-photos");
     settings.set_photos_on(false);
     settings.set_photos_count(t.photos_none.as_str().into());
-    settings.set_photos_strip(ModelRc::new(VecModel::from(Vec::<slint::Image>::new())));
+    settings.set_photos_strip(ModelRc::new(VecModel::from(Vec::<PhotoStripItem>::new())));
     settings.set_photos_more(0);
     settings.set_photos_now(-1);
     settings.set_photos_note(fill(&t.photos_refused, &[("name", &"IMG_0042.HEIC")]).into());

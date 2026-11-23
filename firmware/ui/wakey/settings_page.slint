@@ -16,12 +16,21 @@
 
 import { Lang } from "lang.slint";
 import { Theme, BackButton, Icon, IconKind, Pills, Switch } from "theme.slint";
+import { PreparingPhoto } from "photo_page.slint";
 
 export enum SettingsTab { display, wifi, photos, about }
 
 export struct SettingRow {
     label: string,
     value: string,
+}
+
+// One of the Photos tab's first photos: its thumbnail, or how far its
+// conversion is (`preparing`, `progress` 0–1).
+export struct PhotoStripItem {
+    image: image,
+    preparing: bool,
+    progress: float,
 }
 
 // Set from Rust (`src/app/settings_page.rs`).
@@ -32,13 +41,12 @@ export global Settings {
     // The Photos tab: photos instead of the sky, minutes per photo (index
     // into 1, 5, 15, 60), the first photos' thumbnails (up to four), how
     // many more there are, which of them is on the clock now (-1: none),
-    // "12 photos", and a note (AirDrop, conversions, a file that is not a
-    // JPEG).
+    // "12 photos", and a note (AirDrop, a file that is not a JPEG).
     in property <bool> photos-on;
     in property <int> photos-change;
     // The choices' labels ("1 min" … "1 h", from the language).
     in property <[string]> photos-change-items;
-    in property <[image]> photos-strip;
+    in property <[PhotoStripItem]> photos-strip;
     in property <int> photos-more;
     in property <int> photos-now: -1;
     in property <string> photos-count;
@@ -145,16 +153,21 @@ component PhotosTab inherits Rectangle {
     // them (acts on touch: it changes the page).
     property <length> strip-y: root.top + 2 * root.pitch + 24px;
     property <length> thumb-width: (root.width - 2 * 40px - 3 * 16px) / 4;
-    for img[i] in Settings.photos-strip: Rectangle {
+    for item[i] in Settings.photos-strip: Rectangle {
         x: 40px + i * (root.thumb-width + 16px);
         y: root.strip-y;
         width: root.thumb-width;
         height: 104px;
         background: Theme.surface;
-        Image {
+        if !item.preparing: Image {
             width: parent.width;
             height: parent.height;
-            source: img;
+            source: item.image;
+        }
+        if item.preparing: PreparingPhoto {
+            progress: item.progress;
+            radius: 0;
+            icon-size: 44px;
         }
         if i == 3 && Settings.photos-more > 0: Rectangle {
             background: Theme.background.with-alpha(0.62);
@@ -226,7 +239,7 @@ component PhotosTab inherits Rectangle {
         }
     }
 
-    // What AirDrop does, photos being prepared, a file it could not take.
+    // What AirDrop does, a file it could not take.
     Text {
         x: 40px;
         y: root.strip-y + 104px + root.pitch;

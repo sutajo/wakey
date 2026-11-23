@@ -9,6 +9,7 @@ use crate::app::{Ctx, texts};
 use crate::sounds;
 use slint::{ComponentHandle, Image, Model, TimerMode};
 use std::time::Duration;
+use wakey_core::lang::fill;
 
 /// The Files tab opened or closed: AirDrop on or off, and followed.
 pub(super) fn files_tab(window: &AppWindow, ctx: &Ctx, open: bool) {
@@ -40,10 +41,14 @@ pub(super) fn rows(ctx: &Ctx) -> Vec<SoundRow> {
         failed: false,
     };
     let texts = &texts::get().airdrop;
+    let lost = airdrop::lost();
     let note = match state {
-        State::Off | State::Starting => &texts.starting,
-        State::Ready | State::Receiving(_) => &texts.ready,
-        State::Failed => &texts.failed,
+        State::Off | State::Starting => texts.starting.clone(),
+        // A file of the last transfer that did not arrive whole: until the
+        // next one.
+        State::Ready if !lost.is_empty() => fill(&texts.lost, &[("name", &lost[0])]),
+        State::Ready | State::Receiving(_) => texts.ready.clone(),
+        State::Failed => texts.failed.clone(),
     };
     let mut rows = Vec::new();
     if let State::Receiving(p) = &state {
@@ -54,12 +59,7 @@ pub(super) fn rows(ctx: &Ctx) -> Vec<SoundRow> {
             fraction(p),
         ));
     }
-    rows.push(row(
-        note.clone(),
-        String::new(),
-        SoundRowKind::AirdropNote,
-        -1.0,
-    ));
+    rows.push(row(note, String::new(), SoundRowKind::AirdropNote, -1.0));
     *ctx.sound.airdrop_shown.borrow_mut() = Some((state, airdrop::files_version()));
     rows
 }

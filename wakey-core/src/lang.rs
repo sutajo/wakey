@@ -113,9 +113,7 @@ pub struct Labels {
     pub settings: String,
     pub show_all: String,
     pub tile_now: String,
-    pub tile_preparing: String,
     pub tile_failed: String,
-    pub tile_add: String,
     pub photos_removed: String,
 }
 
@@ -129,7 +127,7 @@ macro_rules! slint_labels {
             name_hint, days, choose_a_day, sound, alarm, files, volume, fade_in, off, preview,
             stop, space, hold_to_stop, stop_hint, tidal_scan, config_error, config_error_help,
             settings_display, settings_wifi, settings_about, settings_photos, photos_on,
-            photos_change, settings, show_all, tile_now, tile_preparing, tile_failed, tile_add,
+            photos_change, settings, show_all, tile_now, tile_failed,
             photos_removed)
     };
     (@fields $ty:ident, $labels:expr; $($field:ident),*) => {{
@@ -188,6 +186,8 @@ pub struct AirdropTexts {
     pub ready: String,
     pub failed: String,
     pub receiving: String,
+    /// A file that did not arrive whole (`{name}`).
+    pub lost: String,
 }
 
 /// The TIDAL tab.
@@ -266,9 +266,8 @@ pub struct SettingsTexts {
     pub photos_one: String,
     pub photos_none: String,
     pub photos_airdrop: String,
-    pub photos_receiving: String,
-    pub photos_preparing: String,
-    pub photos_preparing_one: String,
+    /// A photo did not arrive whole (the Photos tab's note).
+    pub photos_transfer_failed: String,
     /// `{name}`: a HEIC (or other photo format) the clock cannot read, with
     /// how to send JPEG; `_other` for any other type.
     pub photos_refused: String,
@@ -280,7 +279,6 @@ pub struct SettingsTexts {
     pub photos_selected: String,
     pub photos_delete_question: String,
     pub photos_delete_question_one: String,
-    pub tile_receiving: String,
     /// The Photos tab's choices of how often the photo changes (`{n}`).
     pub minutes: String,
     pub hours: String,

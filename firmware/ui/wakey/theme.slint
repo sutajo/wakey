@@ -52,6 +52,8 @@ export enum IconKind {
     settings,
     // A bin: delete.
     trash,
+    // A picture (a frame with hills and a sun): a photo not ready yet.
+    photo,
 }
 
 // Icons, drawn as strokes in a 24×24 box scaled to the element.
@@ -83,6 +85,7 @@ export component Icon inherits Path {
         : root.kind == IconKind.cross ? "M 5 5 L 19 19 M 19 5 L 5 19"
         // A bin with a lid.
         : root.kind == IconKind.trash ? "M 4 7 L 20 7 M 9 7 L 9 4 L 15 4 L 15 7 M 6 7 L 7 20 L 17 20 L 18 7 M 10 11 L 10 16 M 14 11 L 14 16"
+        : root.kind == IconKind.photo ? "M 3 5 L 21 5 L 21 19 L 3 19 Z M 3 17 L 9 11 L 13 15 L 16 12 L 21 17 M 17.5 8.5 A 1.5 1.5 0 1 1 17.49 8.4"
         // Eight teeth around a hub.
         : root.kind == IconKind.settings ? "M 10.25 4.40 L 10.54 1.60 L 13.46 1.60 L 13.75 4.40 A 7.8 7.8 0 0 1 16.13 5.39 L 18.32 3.61 L 20.39 5.68 L 18.61 7.87 A 7.8 7.8 0 0 1 19.60 10.25 L 22.40 10.54 L 22.40 13.46 L 19.60 13.75 A 7.8 7.8 0 0 1 18.61 16.13 L 20.39 18.32 L 18.32 20.39 L 16.13 18.61 A 7.8 7.8 0 0 1 13.75 19.60 L 13.46 22.40 L 10.54 22.40 L 10.25 19.60 A 7.8 7.8 0 0 1 7.87 18.61 L 5.68 20.39 L 3.61 18.32 L 5.39 16.13 A 7.8 7.8 0 0 1 4.40 13.75 L 1.60 13.46 L 1.60 10.54 L 4.40 10.25 A 7.8 7.8 0 0 1 5.39 7.87 L 3.61 5.68 L 5.68 3.61 L 7.87 5.39 A 7.8 7.8 0 0 1 10.25 4.40 Z M 15.5 12 A 3.5 3.5 0 1 1 15.49 11.9 Z"
         : "";

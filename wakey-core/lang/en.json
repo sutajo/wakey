@@ -40,9 +40,7 @@
     "settings": "Settings",
     "show_all": "Show all",
     "tile_now": "Now",
-    "tile_preparing": "Preparing …",
     "tile_failed": "Can’t read",
-    "tile_add": "AirDrop to “Wakey”",
     "photos_removed": "They are deleted from the SD card."
   },
   "clock": {
@@ -72,7 +70,8 @@
     "starting": "AirDrop is starting …",
     "ready": "AirDrop ready for new sounds",
     "failed": "AirDrop not available",
-    "receiving": "receiving …"
+    "receiving": "receiving …",
+    "lost": "{name} did not arrive whole. Please send it again."
   },
   "tidal": {
     "code": "Code: {code}",
@@ -128,9 +127,7 @@
     "photos_one": "1 photo",
     "photos_none": "No photos yet",
     "photos_airdrop": "Send JPEG photos by AirDrop to “Wakey”.",
-    "photos_receiving": "Receiving {name} … {percent} %",
-    "photos_preparing": "Preparing {n} photos …",
-    "photos_preparing_one": "Preparing 1 photo …",
+    "photos_transfer_failed": "Image transfer failed",
     "photos_refused": "{name} is not a JPEG. On the iPhone: Settings → Camera → Formats → Most Compatible.",
     "photos_refused_other": "{name} is neither a photo nor a sound.",
     "photos_failed": "{n} photos could not be read.",
@@ -138,7 +135,6 @@
     "photos_selected": "{n} of {total} selected",
     "photos_delete_question": "Delete {n} photos?",
     "photos_delete_question_one": "Delete 1 photo?",
-    "tile_receiving": "Receiving {percent} %",
     "minutes": "{n} min",
     "hours": "{n} h"
   }

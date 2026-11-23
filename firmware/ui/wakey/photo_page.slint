@@ -20,14 +20,12 @@ import { Theme, BackButton, Button, ButtonKind, Icon, IconKind } from "theme.sli
 export enum PhotoTileKind {
     // A converted photo: its thumbnail.
     photo,
-    // Still being converted.
+    // Still being converted (`progress`).
     preparing,
     // Arriving by AirDrop (`progress`).
     receiving,
     // Could not be converted.
     failed,
-    // The last tile: how to add photos.
-    add,
 }
 
 export struct PhotoTile {
@@ -37,11 +35,10 @@ export struct PhotoTile {
     selected: bool,
     // The photo on the clock face now.
     now: bool,
-    // The file's name (`receiving`, `failed`).
+    // The file's name (`failed`).
     name: string,
-    // How far it arrived (`receiving`), 0–1, and that as a text.
+    // How far it is from being shown (`receiving`, `preparing`), 0–1.
     progress: float,
-    progress-text: string,
 }
 
 // Where the grid is and its tiles' shape, read by the list layer too.
@@ -83,15 +80,43 @@ export global PhotoGrid {
     callback confirm();
 }
 
+// A photo being prepared, in a tile or the Photos tab's strip: a picture
+// placeholder over how far its conversion is, filled from the left over
+// the full height in the TIDAL download's colour. `radius`: the tile's
+// rounded corners, which the fill follows (Slint does not clip children).
+export component PreparingPhoto inherits Rectangle {
+    in property <float> progress;
+    in property <length> radius;
+    in property <length> icon-size: 56px;
+    property <length> fill: self.width * clamp(root.progress, 0, 1);
+    Rectangle {
+        x: 0;
+        width: root.fill;
+        height: parent.height;
+        background: Theme.accent-dark;
+        border-top-left-radius: min(root.radius, root.fill);
+        border-bottom-left-radius: min(root.radius, root.fill);
+        // Rounds in as the fill reaches the right edge.
+        border-top-right-radius: max(0px, min(root.radius, root.fill - (parent.width - root.radius)));
+        border-bottom-right-radius: max(0px, min(root.radius, root.fill - (parent.width - root.radius)));
+    }
+    Icon {
+        kind: IconKind.photo;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.icon-size;
+        height: root.icon-size;
+        color: Theme.text-dim;
+    }
+}
+
 component Tile inherits Rectangle {
     in property <PhotoTile> tile;
     property <length> r: PhotoGridLayout.radius;
     width: PhotoGridLayout.tile-width;
     height: PhotoGridLayout.tile-height;
     border-radius: root.tile.kind == PhotoTileKind.photo ? 0 : root.r;
-    background: root.tile.kind == PhotoTileKind.add ? Theme.background : Theme.card;
-    border-width: root.tile.kind == PhotoTileKind.add ? 2px : 0;
-    border-color: Theme.outline;
+    background: Theme.card;
 
     if root.tile.kind == PhotoTileKind.photo: Image {
         width: parent.width;
@@ -120,40 +145,14 @@ component Tile inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    if root.tile.kind == PhotoTileKind.preparing: Text {
-        x: 16px;
-        y: 16px;
-        text: Lang.labels.tile-preparing;
-        font-size: 30px;
-        color: Theme.text;
+    if root.tile.kind == PhotoTileKind.preparing: PreparingPhoto {
+        progress: root.tile.progress;
+        radius: root.r;
     }
-    if root.tile.kind == PhotoTileKind.receiving: Rectangle {
-        Text {
-            x: 16px;
-            y: 16px;
-            width: parent.width - 32px;
-            text: root.tile.name;
-            font-size: 30px;
-            color: Theme.text-dim;
-            overflow: elide;
-        }
-        Text {
-            x: 16px;
-            y: parent.height - self.height - 28px;
-            text: root.tile.progress-text;
-            font-size: 30px;
-            color: Theme.text;
-        }
-        // Rounded at the tile's corners (Slint clips rectangles only).
-        Rectangle {
-            x: 0;
-            y: parent.height - self.height;
-            width: parent.width * clamp(root.tile.progress, 0, 1);
-            height: 10px;
-            border-bottom-left-radius: root.r;
-            border-bottom-right-radius: root.tile.progress >= 0.99 ? root.r : 0;
-            background: Theme.accent;
-        }
+    // A photo arriving looks as one being prepared: its bar goes on.
+    if root.tile.kind == PhotoTileKind.receiving: PreparingPhoto {
+        progress: root.tile.progress;
+        radius: root.r;
     }
     if root.tile.kind == PhotoTileKind.failed: Rectangle {
         Rectangle {
@@ -189,24 +188,6 @@ component Tile inherits Rectangle {
             font-size: 30px;
             color: Theme.text-dim;
             overflow: elide;
-        }
-    }
-    if root.tile.kind == PhotoTileKind.add: Rectangle {
-        Icon {
-            kind: IconKind.plus;
-            x: (parent.width - self.width) / 2;
-            y: 34px;
-            width: 40px;
-            height: 40px;
-            color: Theme.text-dim;
-        }
-        Text {
-            y: 86px;
-            width: parent.width;
-            text: Lang.labels.tile-add;
-            font-size: 30px;
-            color: Theme.text-dim;
-            horizontal-alignment: center;
         }
     }
     // Over a photo: its rounded corners.

@@ -1,9 +1,9 @@
 //! The photo grid's view model (`PhotosPage` in
 //! `ui/wakey/photo_page.slint`): every photo in `images/` as a tile, four
-//! to a row, the one on the clock now marked; photos still being prepared,
-//! arriving by AirDrop or that could not be read have tiles of their own,
-//! and the last tile says how to add photos. A tap selects a photo or lets
-//! it go; "Delete" asks, then deletes the selected ones.
+//! to a row, the one on the clock now marked; photos still being prepared
+//! (with how far they are), arriving by AirDrop or that could not be read
+//! have tiles of their own. A tap selects a photo or lets it go; "Delete"
+//! asks, then deletes the selected ones.
 //!
 //! The grid scrolls on the list layer in its mode that always shows the
 //! list ([`layer`]): a row is rendered with its four thumbnails as images
@@ -39,6 +39,9 @@ use wakey_core::photo::{self as photo_file, THUMB_H, THUMB_W};
 
 /// Tiles per row.
 const COLUMNS: usize = 4;
+/// A preparing tile's bar moves in these steps (per mille): each step
+/// renders its row again, thumbnails and all.
+const PREPARING_STEP: u32 = 50;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum TileKind {
@@ -46,7 +49,6 @@ enum TileKind {
     Preparing,
     Receiving,
     Failed,
-    Add,
 }
 
 /// One tile, as plain data (compared and hashed for the rows' stamps).
@@ -58,11 +60,17 @@ struct TileData {
     picture: Option<PathBuf>,
     selected: bool,
     now: bool,
-    /// Per mille (`Receiving`).
+    /// How far it is from being shown, per mille, in steps of
+    /// [`PREPARING_STEP`] (`Receiving`, `Preparing`: [`photos::progress`]).
     progress: u32,
 }
 
 impl TileData {
+    /// A photo (or one on its way to being one): counted in the title.
+    fn photo(&self) -> bool {
+        self.kind != TileKind::Receiving
+    }
+
     /// A photo that can be selected (and deleted).
     fn selectable(&self) -> bool {
         matches!(self.kind, TileKind::Photo | TileKind::Failed)
@@ -205,34 +213,34 @@ fn refresh(window: &AppWindow, ctx: &Ctx) {
         }
         None => tiles
             .iter()
-            .filter(|t| !matches!(t.kind, TileKind::Receiving | TileKind::Add))
+            .filter(|t| t.kind != TileKind::Receiving)
             .cloned()
             .collect(),
     };
     for t in &mut new {
+        if t.kind == TileKind::Preparing {
+            t.progress = photos::progress(&t.name) / PREPARING_STEP * PREPARING_STEP;
+        }
         t.selected = t.selectable() && selected.contains(&t.name);
         t.now = t.kind == TileKind::Photo && t.picture.is_some() && t.picture == now;
     }
     if let airdrop::State::Receiving(p) = airdrop::state()
         && wakey_core::airdrop::kind(&p.name) == Some(Kind::Photo)
     {
-        new.push(TileData {
-            kind: TileKind::Receiving,
-            name: p.name.clone(),
-            picture: None,
-            selected: false,
-            now: false,
-            progress: (u64::from(p.got) * 1000 / u64::from(p.size.max(1))) as u32,
-        });
+        // First: the newest photo, a placeholder at once, its bar going
+        // on through its conversion.
+        new.insert(
+            0,
+            TileData {
+                kind: TileKind::Receiving,
+                name: p.name.clone(),
+                picture: None,
+                selected: false,
+                now: false,
+                progress: photos::arrival_progress(&p) / PREPARING_STEP * PREPARING_STEP,
+            },
+        );
     }
-    new.push(TileData {
-        kind: TileKind::Add,
-        name: String::new(),
-        picture: None,
-        selected: false,
-        now: false,
-        progress: 0,
-    });
     if *tiles != new {
         let framed = |t: &[TileData]| t.iter().map(|t| t.selected).collect::<Vec<_>>();
         if framed(&tiles) != framed(&new) {
@@ -242,7 +250,7 @@ fn refresh(window: &AppWindow, ctx: &Ctx) {
         }
         *tiles = new;
     }
-    let total = tiles.iter().filter(|t| t.selectable()).count();
+    let total = tiles.iter().filter(|t| t.photo()).count();
     let n = selected.len();
     let t = &texts::get().settings;
     let title = if n > 0 {
@@ -286,7 +294,7 @@ const THUMB_MARGIN: usize = 128 * 1024;
 
 /// A photo's thumbnail upright as a `w` × `h` image (the tile's size, or
 /// smaller for the Photos tab's strip: nearest pixels). `None` when it
-/// cannot be read, or when memory is short now (a conversion holds ~1 MB):
+/// cannot be read, or when memory is short now (a conversion holds ~0.4 MB):
 /// the caller shows the tile without it, and in the latter case tries again
 /// later.
 pub fn thumbnail(picture: &Path, w: usize, h: usize) -> Result<Image, NoThumbnail> {
@@ -488,7 +496,6 @@ impl ListSource for PhotoRows {
         // The previous row's thumbnails go first: only one row's are kept.
         // Two rows' worth (~1.1 MB) did not fit.
         self.release();
-        let t = &texts::get().settings;
         let tiles: Vec<PhotoTile> = self
             .row_tiles(i)
             .into_iter()
@@ -511,7 +518,6 @@ impl ListSource for PhotoRows {
                         TileKind::Preparing => PhotoTileKind::Preparing,
                         TileKind::Receiving => PhotoTileKind::Receiving,
                         TileKind::Failed => PhotoTileKind::Failed,
-                        TileKind::Add => PhotoTileKind::Add,
                     },
                     image,
                     // The layer draws the frames.
@@ -519,8 +525,6 @@ impl ListSource for PhotoRows {
                     now: d.now,
                     name: d.name.as_str().into(),
                     progress: d.progress as f32 / 1000.0,
-                    progress_text: fill(&t.tile_receiving, &[("percent", &(d.progress / 10))])
-                        .into(),
                 }
             })
             .collect();
