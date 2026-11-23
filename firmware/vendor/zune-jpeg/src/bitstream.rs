@@ -377,7 +377,11 @@ impl BitStream {
     #[inline(never)]
     pub fn decode_mcu_block<T>(
         &mut self, reader: &mut ZReader<T>, dc_table: &HuffmanTable, ac_table: &HuffmanTable,
-        qt_table: &[i32; DCT_BLOCK], block: &mut [i32; 64], dc_prediction: &mut i32
+        qt_table: &[i32; DCT_BLOCK], block: &mut [i32; 64], dc_prediction: &mut i32,
+        // wakey patch: coefficients whose natural index has any of these
+        // bits set are parsed, not stored (`decode_planes` uses only the
+        // lowest n × n frequencies); 0 keeps all.
+        drop_mask: usize
     ) -> Result<u16, DecodeErrors>
     where
         T: ZByteReaderTrait
@@ -410,7 +414,9 @@ impl BitStream {
                 pos += ((fast_ac >> 4) & 15) as usize; // run
                 let t_pos = UN_ZIGZAG[min(pos, 63)] & 63;
 
-                block[t_pos] = i32::from(fast_ac >> 8) * (qt_table[t_pos]); // Value
+                if t_pos & drop_mask == 0 {
+                    block[t_pos] = i32::from(fast_ac >> 8) * (qt_table[t_pos]); // Value
+                }
                 self.drop_bits((fast_ac & 15) as u8);
                 pos += 1;
             } else {
@@ -425,7 +431,9 @@ impl BitStream {
                     symbol = huff_extend(r, symbol);
                     let t_pos = UN_ZIGZAG[pos & 63] & 63;
 
-                    block[t_pos] = symbol * qt_table[t_pos];
+                    if t_pos & drop_mask == 0 {
+                        block[t_pos] = symbol * qt_table[t_pos];
+                    }
 
                     pos += 1;
                 } else if r != 15 {
@@ -444,7 +452,10 @@ impl BitStream {
     /// This updates DC prediction but we never dequantize and we never do any Zig-Zag translation
     /// either. Still returns the index of the last component read.
     pub fn discard_mcu_block<T>(
-        &mut self, reader: &mut ZReader<T>, dc_table: &HuffmanTable, ac_table: &HuffmanTable
+        &mut self, reader: &mut ZReader<T>, dc_table: &HuffmanTable, ac_table: &HuffmanTable,
+        // wakey patch: `Some`: the DC is decoded into the prediction (the
+        // component's later blocks need it), only the AC is skipped.
+        dc_prediction: Option<&mut i32>
     ) -> Result<u16, DecodeErrors>
     where
         T: ZByteReaderTrait
@@ -457,7 +468,14 @@ impl BitStream {
         let mut pos: usize = 1;
 
         // decode DC, dc prediction will contain the value
-        self.discard_dc(reader, dc_table)?;
+        match dc_prediction {
+            Some(dc) => {
+                self.decode_dc(reader, dc_table, dc)?;
+            }
+            None => {
+                self.discard_dc(reader, dc_table)?;
+            }
+        }
 
         while pos < 64 {
             self.refill(reader)?;

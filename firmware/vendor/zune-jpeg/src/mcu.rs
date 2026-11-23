@@ -89,9 +89,19 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
         &mut self, pixels: &mut [u8],
         // wakey patch: `Some`: `pixels` holds one band of lines; each band
         // is handed to the sink as soon as it is converted, then reused.
-        mut sink: Option<&mut dyn FnMut(&[u8])>
+        mut sink: Option<&mut dyn FnMut(&[u8])>,
+        // wakey patch: `Some`: each row of MCUs goes to `planes` as the
+        // IDCT left it (one plane per component, not upsampled, not
+        // converted); `pixels` is not used and nothing is allocated for
+        // upsampling.
+        mut planes: Option<&mut dyn FnMut(usize, &[crate::decoder::Plane<'_>])>
     ) -> Result<(), DecodeErrors> {
         setup_component_params(self)?;
+        if planes.is_some()
+            && !matches!(self.input_colorspace, ColorSpace::YCbCr | ColorSpace::Luma)
+        {
+            return Err(DecodeErrors::FormatStatic("decode_planes: not YCbCr or grey"));
+        }
 
         // check dc and AC tables
         self.check_tables()?;
@@ -99,8 +109,10 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
         let (mut mcu_width, mut mcu_height);
 
         if self.is_interleaved {
-            // set upsampling functions
-            self.set_upsampling()?;
+            // set upsampling functions (wakey patch: not for planes)
+            if planes.is_none() {
+                self.set_upsampling()?;
+            }
 
             mcu_width = self.mcu_x;
             mcu_height = self.mcu_y;
@@ -164,7 +176,14 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
                 let len = comp.width_stride * comp.vertical_sample * 8;
 
                 comp.needed = true;
-                comp.raw_coeff = vec![0; len];
+                // wakey patch: planes get their own 8-bit samples.
+                if let Some(want) = self.planes_want.filter(|_| planes.is_some()) {
+                    let side = 8 / want.scale;
+                    comp.plane = vec![0; comp.width_stride / want.scale * comp.vertical_sample * side];
+                    comp.raw_coeff = vec![];
+                } else {
+                    comp.raw_coeff = vec![0; len];
+                }
             } else {
                 comp.needed = false;
             }
@@ -175,7 +194,7 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
         // Otherwise, we must first wait until following SOS provide the remaining components.
         let all_components_in_first_scan = usize::from(self.num_scans) == self.components.len();
         // wakey patch: bands need every component in the first scan.
-        if sink.is_some() && !all_components_in_first_scan {
+        if (sink.is_some() || planes.is_some()) && !all_components_in_first_scan {
             return Err(DecodeErrors::FormatStatic("decode_rows: components in separate scans"));
         }
         let mut progressive_mcus: [Vec<i16>; 4] = core::array::from_fn(|_| vec![]);
@@ -192,8 +211,10 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
         }
 
         let mut pixels_written = 0;
+        // wakey patch: rows of MCUs skipped up to here.
+        let mut skip_to = 0;
 
-        let is_hv = usize::from(self.is_interleaved);
+        let is_hv = usize::from(self.is_interleaved && planes.is_none());
         let upsampler_scratch_size = is_hv * self.components.iter().map(|x| x.width_stride).max().unwrap_or(0) * 8;
         let mut upsampler_scratch_space = vec![0; upsampler_scratch_size];
 
@@ -206,6 +227,30 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
             trace!("Decoding MCU width: {mcu_width}, height: {mcu_height}");
 
             for i in 0..mcu_height {
+                // wakey patch: rows of MCUs that are not wanted.
+                if let Some(want) = self.planes_want.filter(|_| planes.is_some()) {
+                    if i >= want.rows.1 {
+                        // Nothing more wanted: the rest is not even read.
+                        return Ok(());
+                    }
+                    if i < skip_to {
+                        continue;
+                    }
+                    // Whole restart intervals above the wanted rows: from
+                    // marker to marker, without decoding (the bit reader is
+                    // empty at an interval's start).
+                    let interval = self.restart_interval;
+                    if i < want.rows.0 && interval != 0 && interval % mcu_width == 0 {
+                        let k = interval / mcu_width;
+                        if i % k == 0 && i + k <= want.rows.0 {
+                            let marker = crate::mcu_prog::get_marker(&mut self.stream, &mut stream)?;
+                            stream.marker = Some(marker);
+                            self.handle_rst(&mut stream)?;
+                            skip_to = i + k;
+                            continue;
+                        }
+                    }
+                }
                 if stream.overread_by > 0 {
                     pixels.get_mut(pixels_written..).map(|v| v.fill(128));
                     if self.options.strict_mode() {
@@ -255,7 +300,30 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
 
                 // process that width up until it's impossible. This is faster than allocation the
                 // full components, which we skipped earlier.
-                if all_components_in_first_scan {
+                if let Some(planes) = planes.as_mut() {
+                    // wakey patch: the planes of a wanted row, instead of
+                    // pixels.
+                    let want = self.planes_want.unwrap_or(crate::decoder::PlanesWant {
+                        scale: 1,
+                        rows:  (0, usize::MAX),
+                        cols:  (0, usize::MAX),
+                        no_idct: false
+                    });
+                    if (want.rows.0..want.rows.1).contains(&i) {
+                        let row: Vec<crate::decoder::Plane<'_>> = self
+                            .components
+                            .iter()
+                            .filter(|c| c.needed)
+                            .map(|c| crate::decoder::Plane {
+                                samples: &c.plane,
+                                stride:  c.width_stride / want.scale,
+                                h:       c.horizontal_sample,
+                                v:       c.vertical_sample
+                            })
+                            .collect();
+                        planes(i * self.v_max * 8, &row);
+                    }
+                } else if all_components_in_first_scan {
                     self.post_process(
                         pixels,
                         i,
@@ -459,6 +527,10 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
         // coefficient data which was written into `tmp`.
         let mut clobber_more_than_4x4 = true;
 
+        // wakey patch: planes want only some rows and columns of MCUs.
+        let want = if PROGRESSIVE { None } else { self.planes_want };
+        let row_wanted = want.map_or(true, |w| (w.rows.0..w.rows.1).contains(&mcu_height));
+
         // For non-interleaved scans (PROGRESSIVE=true), each scan contains a single component
         // and we iterate over that component's actual data unit count, not the interleaved MCU
         // width multiplied by sampling factor.
@@ -483,6 +555,7 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
         }
 
         for j in 0..scan_du_width {
+            let col_wanted = row_wanted && want.map_or(true, |w| (w.cols.0..w.cols.1).contains(&j));
             // iterate over components
             for &k in z_scans {
                 // we made this loop body massive due to several different paths that depend on
@@ -513,7 +586,10 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
                     &mut component.raw_coeff
                 };
 
-                let component_samples_needed = component.needed;
+                // wakey patch: a block outside the wanted rows and columns
+                // is parsed (keeping its DC prediction), not transformed.
+                let component_samples_wanted = component.needed;
+                let component_samples_needed = component_samples_wanted && col_wanted;
 
                 // If image is interleaved iterate over scan components,
                 // otherwise if it-s non-interleaved, these routines iterate in
@@ -543,7 +619,19 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
                             // we attempt to overwrite exactly one coefficient.
                             let clobber_len = if !clobber_more_than_4x4 { 32 } else { 64 };
 
-                            tmp[..clobber_len].fill(0);
+                            // wakey patch: planes reduced to n × n keep
+                            // only those frequencies (and clear only them).
+                            let side = want.map_or(8, |w| 8 / w.scale);
+                            let drop_mask = if side < 8 {
+                                let outside = 7 & !(side - 1);
+                                for row in tmp.chunks_exact_mut(8).take(side) {
+                                    row[..side].fill(0);
+                                }
+                                (outside << 3) | outside
+                            } else {
+                                tmp[..clobber_len].fill(0);
+                                0
+                            };
 
                             stream.decode_mcu_block(
                                 &mut self.stream,
@@ -551,11 +639,13 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
                                 ac_table,
                                 qt_table,
                                 tmp,
-                                &mut component.dc_pred
+                                &mut component.dc_pred,
+                                drop_mask
                             )
                         } else {
                             // We do not touch tmp so there is no need to reset it.
-                            stream.discard_mcu_block(&mut self.stream, dc_table, ac_table)
+                            let dc = component_samples_wanted.then_some(&mut component.dc_pred);
+                            stream.discard_mcu_block(&mut self.stream, dc_table, ac_table, dc)
                         };
 
                         // If an error occurs we can either propagate it
@@ -581,6 +671,35 @@ impl<T: ZByteReaderTrait> JpegDecoder<T> {
                             // tmp was only written partially, note that len is in ZigZag order.
                             clobber_more_than_4x4 = len > 10;
 
+                            // wakey patch: into the 8-bit plane, scaled.
+                            if let Some(w) = want {
+                                if w.no_idct {
+                                    continue;
+                                }
+                                let side = 8 / w.scale;
+                                let stride = component.width_stride / w.scale;
+                                let at = v_samp * side * stride
+                                    + ((j * component.horizontal_sample) + h_samp) * side;
+                                let out = &mut component.plane[at..];
+                                if side < 8 {
+                                    crate::scaled_idct::idct_scaled(tmp, len, side, out, stride);
+                                } else {
+                                    let mut full = [0_i16; 64];
+                                    if len <= 1 {
+                                        (self.idct_1x1_func)(tmp, &mut full, 8);
+                                    } else if len <= 10 {
+                                        (self.idct_4x4_func)(tmp, &mut full, 8);
+                                    } else {
+                                        (self.idct_func)(tmp, &mut full, 8);
+                                    }
+                                    for (line, px) in full.chunks_exact(8).enumerate() {
+                                        for (o, &v) in out[line * stride..line * stride + 8].iter_mut().zip(px) {
+                                            *o = v as u8;
+                                        }
+                                    }
+                                }
+                                continue;
+                            }
                             let idct_position = if PROGRESSIVE {
                                 // For non-interleaved, j indexes data units directly
                                 j * 8

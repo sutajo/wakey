@@ -157,6 +157,22 @@ pub struct JpegDecoder<T> {
     pub(crate) coeff:    usize, // Solves some weird bug :)
     /// Extended XMP segments
     pub(crate) extended_xmp_segments: Vec<ExtendedXmpSegment>,
+    /// wakey patch: what `decode_planes` wants (`None`: not planes).
+    pub(crate) planes_want: Option<PlanesWant>,
+}
+
+/// wakey patch: what [`JpegDecoder::decode_planes`] decodes, in MCUs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PlanesWant {
+    /// 1, 2, 4 or 8: each block becomes 8 / `scale` × 8 / `scale` samples.
+    pub(crate) scale: usize,
+    /// Rows and columns of MCUs wanted (from, to); the others are parsed
+    /// without their IDCT, and rows before `rows.0` are skipped at restart
+    /// markers where the restart interval is whole rows.
+    pub(crate) rows:  (usize, usize),
+    pub(crate) cols:  (usize, usize),
+    /// Coefficients decoded, the IDCT left out (to measure it).
+    pub(crate) no_idct: bool
 }
 
 impl<T> JpegDecoder<T>
@@ -203,6 +219,7 @@ where
             is_mjpeg:          false,
             coeff:             1,
             extended_xmp_segments: vec![],
+            planes_want: None,
         }
     }
     /// Decode a buffer already in memory
@@ -841,7 +858,7 @@ where
         if self.is_progressive {
             self.decode_mcu_ycbcr_progressive(out)
         } else {
-            self.decode_mcu_ycbcr_baseline(out, None)
+            self.decode_mcu_ycbcr_baseline(out, None, None)
         }
     }
 
@@ -876,7 +893,88 @@ where
         let v_max = self.components.iter().map(|c| c.vertical_sample).max().unwrap_or(1).max(1);
         let lines = 9 * v_max * if components == 1 { 2 } else { 1 };
         let mut band = vec![0_u8; lines * width * components];
-        self.decode_mcu_ycbcr_baseline(&mut band, Some(sink))
+        self.decode_mcu_ycbcr_baseline(&mut band, Some(sink), None)
+    }
+
+    /// wakey patch: decodes a baseline YCbCr or grey image a row of MCUs at
+    /// a time and hands `sink` the row's first image line and each
+    /// component's samples of that row ([`Plane`]): not upsampled, not
+    /// converted to RGB, reduced by `scale` (1, 2, 4 or 8: a block becomes
+    /// 8 / `scale` samples square, by an IDCT of its lowest frequencies:
+    /// each sample is the block's pixels it covers, averaged).
+    ///
+    /// Only image `lines` × `columns` are wanted: rows of MCUs above them
+    /// are skipped without decoding where the image has restart markers at
+    /// the start of every row of MCUs (or every few), decoding stops after
+    /// them, and blocks outside them are parsed but not transformed (their
+    /// samples in the planes are left as they were). Takes
+    /// [`Self::planes_bytes`] for the samples and nothing for upsampling or
+    /// pixels. The out colour space must have as many components as the
+    /// image (RGB for YCbCr). Errors as `decode_rows`, and for other colour
+    /// spaces (CMYK, YCCK, Adobe RGB).
+    pub fn decode_planes(
+        &mut self, scale: usize, lines: core::ops::Range<usize>,
+        columns: core::ops::Range<usize>, sink: &mut dyn FnMut(usize, &[Plane<'_>])
+    ) -> Result<(), DecodeErrors> {
+        self.decode_planes_with(scale, lines, columns, false, sink)
+    }
+
+    /// wakey patch: [`Self::decode_planes`]; `no_idct`: the wanted blocks'
+    /// coefficients are decoded but not transformed (the planes stay as
+    /// they are), to measure the IDCT on its own.
+    pub fn decode_planes_with(
+        &mut self, scale: usize, lines: core::ops::Range<usize>,
+        columns: core::ops::Range<usize>, no_idct: bool,
+        sink: &mut dyn FnMut(usize, &[Plane<'_>])
+    ) -> Result<(), DecodeErrors> {
+        self.decode_headers_internal()?;
+        if self.is_progressive {
+            return Err(DecodeErrors::FormatStatic("decode_planes: progressive JPEG"));
+        }
+        if !matches!(scale, 1 | 2 | 4 | 8) {
+            return Err(DecodeErrors::FormatStatic("decode_planes: scale not 1, 2, 4 or 8"));
+        }
+        let (h_max, v_max) = self.max_samples();
+        let (mw, mh) = (h_max * 8, v_max * 8);
+        self.planes_want = Some(PlanesWant {
+            scale,
+            rows: (lines.start / mh, lines.end.div_ceil(mh)),
+            cols: (columns.start / mw, columns.end.div_ceil(mw)),
+            no_idct
+        });
+        let result = self.decode_mcu_ycbcr_baseline(&mut [], None, Some(sink));
+        self.planes_want = None;
+        result
+    }
+
+    /// wakey patch: the largest horizontal and vertical sampling factors,
+    /// as the decoding uses them: a grey image's single component counts
+    /// as 1 × 1 whatever its header says (`reset_params` sets it so when
+    /// decoding starts; its MCUs are 8 × 8).
+    fn max_samples(&self) -> (usize, usize) {
+        if self.input_colorspace == ColorSpace::Luma {
+            return (1, 1);
+        }
+        let max = |f: fn(&Components) -> usize| {
+            self.components.iter().map(f).max().unwrap_or(1).max(1)
+        };
+        (max(|c| c.horizontal_sample), max(|c| c.vertical_sample))
+    }
+
+    /// wakey patch: the bytes [`Self::decode_planes`] holds for one row of
+    /// MCUs of every component at `scale` (after [`Self::decode_headers`]).
+    pub fn planes_bytes(&self, scale: usize) -> usize {
+        let (h_max, _) = self.max_samples();
+        let mcu_x = usize::from(self.info.width).div_ceil(h_max * 8);
+        let side = 8 / scale.clamp(1, 8);
+        let luma = self.input_colorspace == ColorSpace::Luma;
+        self.components
+            .iter()
+            .map(|c| {
+                let (h, v) = if luma { (1, 1) } else { (c.horizontal_sample, c.vertical_sample) };
+                mcu_x * h * side * v * side
+            })
+            .sum()
     }
 
     /// Read only headers from a jpeg image buffer
@@ -996,6 +1094,18 @@ pub(crate) struct ExtendedXmpSegment {
     pub(crate) total_size: u32,
     pub(crate) guid: Vec<u8>,
     pub(crate) data: Vec<u8>,
+}
+
+/// wakey patch: one component's samples of a row of MCUs, as
+/// [`JpegDecoder::decode_planes`] hands them out: `v` × 8 / scale lines of
+/// `stride` samples (the image's part first, then padding). A sample
+/// covers `h_max / h` × `v_max / v` pixels of the image reduced by the
+/// scale (`h_max`, `v_max`: the largest factors of all components).
+pub struct Plane<'a> {
+    pub samples: &'a [u8],
+    pub stride:  usize,
+    pub h:       usize,
+    pub v:       usize
 }
 
 /// A struct representing Image Information

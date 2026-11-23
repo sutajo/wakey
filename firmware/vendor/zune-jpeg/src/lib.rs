@@ -173,7 +173,7 @@ extern crate core;
 pub use zune_core;
 
 pub use crate::components::SampleRatios;
-pub use crate::decoder::{ImageInfo, JpegDecoder};
+pub use crate::decoder::{ImageInfo, JpegDecoder, Plane};
 pub use crate::marker::Marker;
 mod bitstream;
 mod color_convert;
@@ -194,4 +194,6 @@ mod unsafe_utils;
 mod unsafe_utils_avx2;
 mod unsafe_utils_neon;
 mod upsampler;
+// wakey patch: the IDCT to fewer samples for `decode_planes`.
+mod scaled_idct;
 mod worker;

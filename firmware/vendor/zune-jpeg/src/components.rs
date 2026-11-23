@@ -76,7 +76,9 @@ pub(crate) struct Components {
     pub y: usize,
     pub sample_ratio: SampleRatios,
     // a very annoying bug
-    pub fix_an_annoying_bug: usize
+    pub fix_an_annoying_bug: usize,
+    /// wakey patch: a row of MCUs of this component for `decode_planes`.
+    pub plane: Vec<u8>
 }
 
 impl Components {
@@ -174,7 +176,8 @@ impl Components {
             y: 0,
             w2: 0,
             sample_ratio: SampleRatios::None,
-            fix_an_annoying_bug: 1
+            fix_an_annoying_bug: 1,
+            plane: vec![]
         })
     }
     /// Setup space for upsampling

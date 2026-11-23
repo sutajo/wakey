@@ -73,6 +73,9 @@ sky-demo = []
 # the photos on, changing every minute (`photos::demo`). Embedded files
 # cost PSRAM: keep them small.
 photo-demo = []
+# Photo WAKEY_PHOTO_BENCH (or the first) in `images/` converted four times at start (the first a warm-up), each with its
+# time (reading, writing, decoding) and most PSRAM in the log (`photos::bench`).
+photo-bench = []
 # A debug overlay at the top left of every page: pixel dimming,
 # backlight, light reading, and when the display sleeps (or why not).
 debug-overlay = []

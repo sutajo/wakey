@@ -24,7 +24,7 @@ cargo build --release --bins             # build only
 
 Host tests of the pure logic: `cd ../wakey-core && cargo test`.
 
-Before committing: `cargo fmt`, `cargo clippy --release --bins` (also with `--features ui-bench,sky-demo,photo-demo,debug-overlay,sleep-cycle-test,task-stats` when feature-gated code changed; and `cargo clippy --all-targets` in `wakey-core`), and the programs you touched run on the device. See [CONTRIBUTING.md](../CONTRIBUTING.md).
+Before committing: `cargo fmt`, `cargo clippy --release --bins` (also with `--features ui-bench,sky-demo,photo-demo,photo-bench,debug-overlay,sleep-cycle-test,task-stats` when feature-gated code changed; and `cargo clippy --all-targets` in `wakey-core`), and the programs you touched run on the device. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## SD card
 
@@ -119,6 +119,7 @@ partitions.csv         flash layout
 | `ui-bench` | Scripted touch gestures after boot and a per-frame trace in the log (below) |
 | `sky-demo` | The clock's sky runs through today in one minute, over and over |
 | `photo-demo` | Photos without AirDrop: puts the JPEGs named by `WAKEY_PHOTO_DEMO_A` and `_B` at build time (default: a small test image) into `images/` as "demo <file name>" and turns the photos on, changing every minute; they stay on the card (delete them on the photo grid: Photos tab, "Show all") |
+| `photo-bench` | Converts photo `WAKEY_PHOTO_BENCH` (a name in `images/`, at build time; default: the first) four times at start into a hidden picture, then decodes it without the rest of the conversion (Huffman only, with the coefficients, with the IDCT); each run logs its time by stage and its most PSRAM (`photos: … ms: read …, decode …, shrink …, waiting for the card …`) |
 | `debug-overlay` | A box at the top left of every page: pixel dimming, backlight level, light reading (day/night), and when the display sleeps or why not |
 | `sleep-cycle-test` | The display sleeps and wakes every 8 s regardless of the conditions; the free memory is logged around each link rebuild |
 | `task-stats` | CPU time per task every 5 s |
