@@ -284,3 +284,46 @@ where
         },
     )
 }
+
+/// One line of text in a `width × height` box that scrolls when it is
+/// wider: endlessly at 40 px/s to the left, its end joined to its start by
+/// a dot. Where it is follows `time_ms` (a clock the page advances while
+/// the text is seen). Text that fits stays still.
+pub fn marquee<S>(
+    text: String,
+    font: &'static crate::font::PrerenderedFont,
+    color: Color,
+    width: u32,
+    height: u32,
+    time_ms: u32,
+) -> impl View<Color, S> + use<S> {
+    const GAP: u32 = 10;
+    let text_width = font.width(&text);
+    let scrolls = text_width > width;
+    let period = text_width + GAP + font.advance_of('·') + GAP;
+    let offset = if scrolls {
+        (time_ms as f32 * 0.04) % period.max(1) as f32
+    } else {
+        0.0
+    };
+    let x = |at: u32| (at as f32 - offset).round() as i32;
+    let line = |s: String| {
+        Text::new(s, font)
+            .foreground_color(color)
+            .fixed_size(true, true)
+    };
+    ZStack::new((
+        line(text.clone()).offset(x(0), 0),
+        if_view!((scrolls) {
+            ZStack::new((
+                line("·".into()).offset(x(text_width + GAP), 0),
+                line(text).offset(x(period), 0),
+            ))
+            .with_alignment(Alignment::Leading)
+        }),
+    ))
+    .with_alignment(Alignment::Leading)
+    .frame_sized(width, height)
+    .with_alignment(Alignment::Leading)
+    .clipped()
+}

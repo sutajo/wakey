@@ -63,6 +63,13 @@ impl PrerenderedFont {
     }
 }
 
+/// The same font: each is a `static`.
+impl PartialEq for PrerenderedFont {
+    fn eq(&self, other: &Self) -> bool {
+        core::ptr::eq(self, other)
+    }
+}
+
 impl FontMetrics for PrerenderedFont {
     fn rendered_size(&self, character: char) -> Option<Rectangle> {
         self.glyph(character)

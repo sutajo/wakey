@@ -17,6 +17,7 @@ pub mod picture;
 pub mod pointer;
 pub mod raster;
 pub mod recorder;
+pub mod roll;
 pub mod scene;
 pub mod spike;
 pub mod text;

@@ -209,3 +209,116 @@ fn slider_follows_the_finger() {
     scene.touch(Phase::Moved, 300, 136);
     assert_eq!(scene.state().changes, changes);
 }
+
+#[derive(Clone, Debug, PartialEq)]
+struct Clock {
+    time: String,
+}
+
+fn clock(s: &Clock) -> impl View<Color, Clock> + use<> {
+    use wakey_ui::font::INTER_280;
+    use wakey_ui::roll::roll;
+    let c = |i: usize| roll(s.time[i..i + 1].to_owned(), &INTER_280, 300);
+    HStack::new((c(0), c(1), c(2), c(3), c(4))).offset(100, 200)
+}
+
+#[test]
+fn a_digit_rolls_alone() {
+    let mut scene = Scene::new(
+        Clock {
+            time: "07:42".into(),
+        },
+        clock,
+    );
+    let mut fb = vec![0u16; W * H];
+    let mut region = Region::default();
+    scene.record(Duration::ZERO, &mut region);
+    draw(scene.list(), &region, &mut fb);
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(16), &mut region);
+    draw(scene.list(), &region, &mut fb);
+
+    // The last digit changes.
+    scene.state_mut().time = "07:43".into();
+    // The roll's first frame still shows the old digit where it was.
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(1000), &mut region);
+    assert!(region.is_empty(), "{:?}", region.rects());
+    // Then only the last digit's box changes.
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(1100), &mut region);
+    let moving = region.bounding_box();
+    assert!(
+        moving.x > 100 + 3 * 100 && moving.y >= 200 && moving.bottom() <= 500,
+        "{moving:?}"
+    );
+    // Halfway: old and new both in the box; still animating.
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(1200), &mut region);
+    assert!(!region.is_empty());
+    draw(scene.list(), &region, &mut fb);
+    save("roll-halfway", &fb);
+    // Done after 400 ms: nothing changes any more.
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(1450), &mut region);
+    // (1500 ms still repaints 1450's change for the other buffer.)
+    scene.record(Duration::from_millis(1500), &mut Region::default());
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(1600), &mut region);
+    assert!(region.is_empty(), "{:?}", region.rects());
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Title {
+    text: String,
+    ms: u32,
+}
+
+fn title(s: &Title) -> impl View<Color, Title> + use<> {
+    wakey_ui::widgets::marquee(
+        s.text.clone(),
+        &wakey_ui::font::INTER_30,
+        theme::TEXT_DIM,
+        400,
+        48,
+        s.ms,
+    )
+    .offset(200, 300)
+}
+
+#[test]
+fn marquee_scrolls_only_what_is_too_wide() {
+    let mut scene = Scene::new(
+        Title {
+            text: "Short".into(),
+            ms: 0,
+        },
+        title,
+    );
+    let mut region = Region::default();
+    scene.record(Duration::ZERO, &mut region);
+    scene.record(Duration::from_millis(16), &mut region);
+    // Fits: time passing changes nothing.
+    scene.state_mut().ms = 1000;
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(32), &mut region);
+    scene.record(Duration::from_millis(48), &mut region);
+    assert!(region.is_empty());
+
+    scene.state_mut().text = "A very long title that will not fit in the box at all".into();
+    scene.record(Duration::from_millis(64), &mut region);
+    scene.record(Duration::from_millis(80), &mut region);
+    scene.state_mut().ms = 1025;
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(96), &mut region);
+    let bb = region.bounding_box();
+    assert!(!region.is_empty());
+    assert!(bb.x >= 200 && bb.right() <= 600, "{bb:?}");
+    let mut fb = vec![0u16; W * H];
+    draw(
+        scene.list(),
+        &Region::full(wakey_ui::Rect::new(0, 0, W as i32, H as i32)),
+        &mut fb,
+    );
+    save("marquee", &fb);
+}
