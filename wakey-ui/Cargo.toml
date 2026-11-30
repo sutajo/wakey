@@ -16,12 +16,16 @@ description = "The Tab5 alarm clock's screen on buoyant: views, and the renderer
 # Layout, state, animation and touch; drawing is this crate's (`Recorder`,
 # `raster`). Vendored with patches: firmware/vendor/README.md.
 buoyant = { path = "../firmware/vendor/buoyant", default-features = false }
+# Touch events as buoyant takes them (its version: one crate in the build).
+embedded-touch = "0.3"
 
 [build-dependencies]
 # Pre-renders the font's glyphs at the sizes in use (`build.rs`).
 fontdue = "0.9"
 # Reads the languages' texts for the characters to pre-render.
 serde_json = "1"
+# Rasterizes the icons' paths (the version Slint's renderer used).
+zeno = "0.3.3"
 
 [dev-dependencies]
 png = "0.17"

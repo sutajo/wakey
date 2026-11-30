@@ -92,3 +92,42 @@ fn keyboard() {
     println!("key press damage {:?}", region.rects());
     assert!(region.bounding_box().area() < 100_000);
 }
+
+#[test]
+fn icons() {
+    use buoyant::view::prelude::*;
+    use wakey_ui::Color;
+    use wakey_ui::icon::{IconKind, icon};
+    const ALL: [IconKind; 17] = [
+        IconKind::Back,
+        IconKind::Forward,
+        IconKind::Check,
+        IconKind::Play,
+        IconKind::Stop,
+        IconKind::Shuffle,
+        IconKind::Backspace,
+        IconKind::Shift,
+        IconKind::Plus,
+        IconKind::FadeIn,
+        IconKind::Alarm,
+        IconKind::NoSpeaker,
+        IconKind::NoNetwork,
+        IconKind::Cross,
+        IconKind::Trash,
+        IconKind::Photo,
+        IconKind::Settings,
+    ];
+    fn view(_: &()) -> impl View<Color, ()> + use<> {
+        ForEach::<17>::new_horizontal(&ALL, |k: &IconKind| {
+            icon(*k, 40).foreground_color(Color::hex(0xF2F2F7))
+        })
+        .with_spacing(24)
+    }
+    let mut scene = Scene::new((), view);
+    let mut fb = vec![0u16; W * H];
+    let mut region = Region::default();
+    scene.record(Duration::ZERO, &mut region);
+    assert_eq!(scene.list().ops.len(), 17);
+    draw(scene.list(), &region, &mut fb);
+    save("spike-icons", &fb);
+}

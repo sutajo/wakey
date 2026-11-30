@@ -138,4 +138,130 @@ fn main() {
         .expect("write");
     }
     fs::write(out.join("fonts.rs"), code).expect("write fonts.rs");
+
+    icons(&out);
+}
+
+/// The icons: a 24 × 24 viewbox each, SVG path data, and whether the
+/// shape is filled (else stroked). As `theme.slint`'s `Icon` had them; the
+/// names are `src/icon.rs`'s `IconKind`.
+const ICONS: &[(&str, &str, bool)] = &[
+    ("Back", "M 15 4 L 7 12 L 15 20", false),
+    ("Forward", "M 9 4 L 17 12 L 9 20", false),
+    ("Check", "M 4 12.5 L 9.5 18 L 20 6", false),
+    ("Play", "M 6 3 L 21 12 L 6 21 Z", true),
+    ("Stop", "M 5 5 L 19 5 L 19 19 L 5 19 Z", true),
+    (
+        "Shuffle",
+        "M 3 7 L 8 7 C 13 7 11 17 16 17 L 21 17 M 18 14 L 21 17 L 18 20 M 3 17 L 8 17 C 10 17 11 15.5 11.6 14 M 13.5 10 C 14 8.5 15 7 16 7 L 21 7 M 18 4 L 21 7 L 18 10",
+        false,
+    ),
+    (
+        "Backspace",
+        "M 9 5 L 21 5 L 21 19 L 9 19 L 2 12 Z M 12 9 L 18 15 M 18 9 L 12 15",
+        false,
+    ),
+    (
+        "Shift",
+        "M 12 3 L 21 12 L 16 12 L 16 20 L 8 20 L 8 12 L 3 12 Z",
+        false,
+    ),
+    ("Plus", "M 12 4 L 12 20 M 4 12 L 20 12", false),
+    ("FadeIn", "M 3 19 L 14 6 L 21 6", false),
+    (
+        "Alarm",
+        "M 12 5 A 8 8 0 1 1 11.99 5 Z M 12 9 L 12 13 L 15 15 M 2.5 6.5 L 6.5 2.5 M 21.5 6.5 L 17.5 2.5 M 6.5 19.5 L 5 21.5 M 17.5 19.5 L 19 21.5",
+        false,
+    ),
+    (
+        "NoSpeaker",
+        "M 3 9 L 7 9 L 12 5 L 12 19 L 7 15 L 3 15 Z M 16 9.5 L 21 14.5 M 21 9.5 L 16 14.5",
+        false,
+    ),
+    (
+        "NoNetwork",
+        "M 2 9.5 A 15 15 0 0 1 22 9.5 M 5.5 13 A 10 10 0 0 1 18.5 13 M 9 16.5 A 5 5 0 0 1 15 16.5 M 12 20 L 12 20.2 M 3 3 L 21 21",
+        false,
+    ),
+    ("Cross", "M 5 5 L 19 19 M 19 5 L 5 19", false),
+    (
+        "Trash",
+        "M 4 7 L 20 7 M 9 7 L 9 4 L 15 4 L 15 7 M 6 7 L 7 20 L 17 20 L 18 7 M 10 11 L 10 16 M 14 11 L 14 16",
+        false,
+    ),
+    (
+        "Photo",
+        "M 3 5 L 21 5 L 21 19 L 3 19 Z M 3 17 L 9 11 L 13 15 L 16 12 L 21 17 M 17.5 8.5 A 1.5 1.5 0 1 1 17.49 8.4",
+        false,
+    ),
+    (
+        "Settings",
+        "M 10.25 4.40 L 10.54 1.60 L 13.46 1.60 L 13.75 4.40 A 7.8 7.8 0 0 1 16.13 5.39 L 18.32 3.61 L 20.39 5.68 L 18.61 7.87 A 7.8 7.8 0 0 1 19.60 10.25 L 22.40 10.54 L 22.40 13.46 L 19.60 13.75 A 7.8 7.8 0 0 1 18.61 16.13 L 20.39 18.32 L 18.32 20.39 L 16.13 18.61 A 7.8 7.8 0 0 1 13.75 19.60 L 13.46 22.40 L 10.54 22.40 L 10.25 19.60 A 7.8 7.8 0 0 1 7.87 18.61 L 5.68 20.39 L 3.61 18.32 L 5.39 16.13 A 7.8 7.8 0 0 1 4.40 13.75 L 1.60 13.46 L 1.60 10.54 L 4.40 10.25 A 7.8 7.8 0 0 1 5.39 7.87 L 3.61 5.68 L 5.68 3.61 L 7.87 5.39 A 7.8 7.8 0 0 1 10.25 4.40 Z M 15.5 12 A 3.5 3.5 0 1 1 15.49 11.9 Z",
+        false,
+    ),
+];
+
+/// The (size px, stroke weight × 10) each icon is pre-rendered at. Every
+/// icon at every pair: the views ask for one by kind, size and weight.
+/// Pages add the sizes they draw icons at.
+const ICON_SIZES: &[(u32, u32)] = &[(40, 32)];
+
+/// An icon's coverage, `size × size`: the viewbox fitted into the size less
+/// the stroke weight, half a weight in from the edges, stroked with butt
+/// caps and mitred joins (limit 4) or filled non-zero: as Slint's `Path`
+/// with `fit` (`i-slint-core` `fitted_path_events`) and zeno, which its
+/// renderer drew paths with.
+fn icon_mask(path: &str, filled: bool, size: u32, weight: f32) -> Vec<u8> {
+    use zeno::{Cap, Command, Fill, Join, Mask, PathData, Stroke, Style, Vector};
+    let scale = (size as f32 - weight).max(0.0) / 24.0;
+    let off = weight / 2.0;
+    let map = |p: Vector| Vector::new(p.x * scale + off, p.y * scale + off);
+    let commands: Vec<Command> = path
+        .commands()
+        .map(|c| match c {
+            Command::MoveTo(p) => Command::MoveTo(map(p)),
+            Command::LineTo(p) => Command::LineTo(map(p)),
+            Command::CurveTo(a, b, p) => Command::CurveTo(map(a), map(b), map(p)),
+            Command::QuadTo(a, p) => Command::QuadTo(map(a), map(p)),
+            Command::Close => Command::Close,
+        })
+        .collect();
+    let style = if filled {
+        Style::Fill(Fill::NonZero)
+    } else {
+        let mut stroke = Stroke::new(weight);
+        stroke.cap(Cap::Butt).join(Join::Miter).miter_limit(4.0);
+        Style::Stroke(stroke)
+    };
+    let mut mask = vec![0u8; (size * size) as usize];
+    Mask::new(&commands[..])
+        .size(size, size)
+        .style(style)
+        .render_into(&mut mask, None);
+    mask
+}
+
+/// Writes `$OUT_DIR/icons.alpha` and `$OUT_DIR/icons.rs` (`ICON_MAPS`).
+fn icons(out: &Path) {
+    let mut coverage = Vec::new();
+    let mut table = String::new();
+    for &(size, weight_x10) in ICON_SIZES {
+        for &(kind, path, filled) in ICONS {
+            let offset = coverage.len();
+            coverage.extend(icon_mask(path, filled, size, weight_x10 as f32 / 10.0));
+            writeln!(
+                table,
+                "    IconMap {{ kind: IconKind::{kind}, size: {size}, weight_x10: {weight_x10}, offset: {offset} }},"
+            )
+            .expect("write");
+        }
+    }
+    fs::write(out.join("icons.alpha"), &coverage).expect("write icons");
+    fs::write(
+        out.join("icons.rs"),
+        format!(
+            "/// Every pre-rendered icon.\npub static ICON_MAPS: &[IconMap] = &[\n{table}];\n/// Their coverage maps.\npub static ICON_COVERAGE: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/icons.alpha\"));\n"
+        ),
+    )
+    .expect("write icons.rs");
 }

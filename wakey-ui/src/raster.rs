@@ -150,7 +150,31 @@ fn draw_op(list: &DisplayList, op: &Op, y: i32, lo: i32, hi: i32, x0: i32, px: &
                 }
             }
         }
-        Kind::Custom { .. } => {}
+        Kind::Custom { id } => {
+            // An icon: its coverage tinted, as a glyph (the shape is its
+            // box, the map's size).
+            let Some((map, side)) = crate::icon::coverage(id) else {
+                return;
+            };
+            let row_i = y - s.y;
+            if row_i < 0 || row_i as usize >= side {
+                return;
+            }
+            let (a, b) = (lo.max(s.x), hi.min(s.x + side as i32));
+            if a >= b {
+                return;
+            }
+            let row = &map[row_i as usize * side..][..side];
+            let src = &row[(a - s.x) as usize..(b - s.x) as usize];
+            let dst = &mut px[(a - x0) as usize..(b - x0) as usize];
+            for (p, &cov) in dst.iter_mut().zip(src) {
+                if cov == 0 {
+                    continue;
+                }
+                let a = u32::from(cov) * alpha / 255;
+                *p = if a >= 255 { c } else { blend(*p, c, a) };
+            }
+        }
     }
 }
 
