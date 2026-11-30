@@ -1,15 +1,15 @@
-//! The render loop: Slint's main window plus an optional [`FrameHook`],
-//! paced by the panel, sleeping while nothing changes.
+//! The render loop: the [`Screen`] (the full-screen UI) plus an optional
+//! [`FrameHook`], paced by the panel, sleeping while nothing changes.
 //!
-//! Each frame: route touch events (hook first, then Slint), let the hook
-//! start its work (e.g. a DMA copy), render Slint's dirty region through
-//! the PPA into the back buffer, let the hook finish, flip. When nothing
-//! animates, the hook gets background time, then the loop sleeps until
-//! the next Slint timer or touch.
+//! Each frame: route touch events (hook first, then the screen), let the
+//! hook start its work (e.g. a DMA copy), render the screen's dirty region
+//! through the PPA into the back buffer, let the hook finish, flip. When
+//! nothing animates, the hook gets background time, then the loop sleeps
+//! until the screen's next timer or a touch.
 
 use super::input::{self, Phase, TouchEvent};
-use super::platform::PpaLines;
 use super::power;
+use super::screen::Screen;
 use super::stats::{FrameStats, FreeHeap};
 use super::transition::{self, Transitions};
 use crate::display::Display;
@@ -19,73 +19,55 @@ use core::ops::Range;
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer};
-use slint::platform::software_renderer::{
-    MinimalSoftwareWindow, RenderingRotation, RepaintBufferType,
-};
-use slint::platform::{PointerEventButton, WindowEvent};
-use std::rc::Rc;
 
 /// Where a touch event goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Route {
-    /// To the main Slint window.
-    Slint,
+    /// To the screen.
+    Screen,
     /// The hook used it.
     Hook,
-    /// The hook takes over the touch Slint has had so far: Slint gets a
-    /// cancel (the pointer left the window); this and the following events
-    /// of the touch are the hook's.
+    /// The hook takes over the touch the screen has had so far: the screen
+    /// gets a cancel; this and the following events of the touch are the
+    /// hook's.
     TakeOver,
 }
 
-/// Work added to every frame, around Slint's own rendering. While active,
-/// the hook draws its area of the screen; if Slint renders there in the same
-/// frame, the hook draws again on top (`overlaps`).
+/// Work added to every frame, around the screen's own rendering. While
+/// active, the hook draws its area of the screen; if the screen renders
+/// there in the same frame, the hook draws again on top (`overlaps`).
 pub trait FrameHook {
     /// True while the hook changes the screen every frame (keeps the loop
-    /// running at the panel rate even when Slint is idle).
+    /// running at the panel rate even when the screen is idle).
     fn active(&mut self) -> bool;
-    /// A touch event, before Slint sees it.
+    /// A touch event, before the screen sees it.
     fn pointer(&mut self, ev: &TouchEvent) -> Route;
-    /// Before Slint renders: start drawing into the back buffer `fb` (e.g.
-    /// an asynchronous DMA copy). `rot` is idle and may be used.
+    /// Before the screen renders: start drawing into the back buffer `fb`
+    /// (e.g. an asynchronous DMA copy). `rot` is idle and may be used.
     fn start(&mut self, fb: Target, rot: &mut PpaRotator);
-    /// Draws the current state again, with no time passing (Slint has just
-    /// rendered over it); `finish` follows.
+    /// Draws the current state again, with no time passing (the screen has
+    /// just rendered over it); `finish` follows.
     fn repeat(&mut self, fb: Target, rot: &mut PpaRotator);
-    /// After Slint has rendered: optional extra work with the idle `rot`,
-    /// then wait until everything started in `start` is in the back buffer.
+    /// After the screen has rendered: optional extra work with the idle
+    /// `rot`, then wait until everything started in `start` is in the back
+    /// buffer.
     fn finish(&mut self, rot: &mut PpaRotator);
-    /// True if the landscape area `x` × `y` that Slint just rendered
+    /// True if the landscape area `x` × `y` that the screen just rendered
     /// overlaps what the hook draws. Then the loop draws the hook again
-    /// after Slint, in the same frame.
+    /// after the screen, in the same frame.
     fn overlaps(&mut self, x: Range<usize>, y: Range<usize>) -> bool;
     /// Called when nothing is drawn; do a small piece of background work
     /// (e.g. pre-render list rows). Return true if there is more to do.
     fn idle_work(&mut self, rot: &mut PpaRotator) -> bool;
 }
 
-/// Sends a touch event to a Slint window.
-fn dispatch(window: &MinimalSoftwareWindow, ev: &TouchEvent) {
-    let position = slint::LogicalPosition::new(ev.x, ev.y);
-    let button = PointerEventButton::Left;
-    match ev.phase {
-        Phase::Down => window.dispatch_event(WindowEvent::PointerPressed { position, button }),
-        Phase::Move => window.dispatch_event(WindowEvent::PointerMoved { position }),
-        Phase::Up => {
-            window.dispatch_event(WindowEvent::PointerReleased { position, button });
-            window.dispatch_event(WindowEvent::PointerExited);
-        }
-    }
-}
-
-/// A Slint render longer than this logs its dirty rectangles.
+/// A screen render longer than this logs its dirty rectangles.
 const SLOW_FRAME: Duration = Duration::from_millis(35);
 /// Pixel clock while the display sleeps: 33 Hz instead of 66 Hz.
 const SLEEP_PIXEL_CLOCK_MHZ: f32 = 40.0;
 /// The longest the loop sleeps. While the display is asleep it waits this
-/// long each time and then runs Slint's timers (the alarm tick, the power
-/// timer that wakes the display): nothing else would run them.
+/// long each time and then runs the screen's timers (the alarm tick, the
+/// power timer that wakes the display): nothing else would run them.
 const MAX_SLEEP: Duration = Duration::from_millis(100);
 
 /// Declares [`Stage`] with its names and the list of all stages in one
@@ -187,20 +169,20 @@ async fn switch_refresh(display: &mut Display, sleep: bool) {
     log_heap_for_test("after");
 }
 
-/// Renders the main window, plus `hook`, forever.
+/// Renders `screen`, plus `hook`, forever.
 pub async fn run(
-    window: Rc<MinimalSoftwareWindow>,
+    mut screen: impl Screen,
     mut display: Display,
     rot: &mut PpaRotator,
     mut hook: Option<&mut dyn FrameHook>,
 ) -> ! {
-    let mut stats = FrameStats::new("slint/ppa");
+    let mut stats = FrameStats::new("ui/ppa");
     let mut transitions = Transitions::new();
     // An event that woke the idle loop, handled in the next iteration.
     let mut woken_by: Option<TouchEvent> = None;
-    // Slint renders into the two frame buffers in turn and repaints only
-    // what changed since each one was last drawn. After a change, the other
-    // buffer is brought up to date with one more render right away;
+    // The screen renders into the two frame buffers in turn and repaints
+    // only what changed since each one was last drawn. After a change, the
+    // other buffer is brought up to date with one more render right away;
     // otherwise that happens with the next change, often a touch, whose
     // first frame would then be slow (a page switch: ~60 ms).
     let mut other_buffer_stale = false;
@@ -223,14 +205,14 @@ pub async fn run(
             if !sleep {
                 waking = true;
                 full_repaints = 2;
-                window.request_redraw();
+                screen.request_redraw();
                 other_buffer_stale = true;
             }
         }
         if power::asleep() && !waking {
             // Nothing is drawn; a touch only wakes (the rest of it is
             // dropped, it must not press anything).
-            slint::platform::update_timers_and_animations();
+            screen.update();
             let ev = woken_by.take().or_else(|| input::EVENTS.try_receive().ok());
             if let Some(ev) = ev {
                 if ev.phase == Phase::Down {
@@ -248,7 +230,8 @@ pub async fn run(
             continue;
         }
         enter(Stage::Touch);
-        // Touch: route each event to the hook (e.g. list drags), or Slint.
+        // Touch: route each event to the hook (e.g. list drags), or the
+        // screen.
         while let Some(ev) = woken_by.take().or_else(|| input::EVENTS.try_receive().ok()) {
             if ev.phase == Phase::Down {
                 drop_touch = false;
@@ -256,7 +239,7 @@ pub async fn run(
                 drop_touch = ev.phase != Phase::Up;
                 continue;
             }
-            let route = hook.as_mut().map_or(Route::Slint, |h| h.pointer(&ev));
+            let route = hook.as_mut().map_or(Route::Screen, |h| h.pointer(&ev));
             log::trace!(
                 "touch: {:?} ({:.0}, {:.0}) → {route:?}",
                 ev.phase,
@@ -264,29 +247,30 @@ pub async fn run(
                 ev.y
             );
             match route {
-                Route::Slint => {
-                    dispatch(&window, &ev);
+                Route::Screen => {
+                    screen.pointer(&ev);
                     if ev.phase == Phase::Down && transition::pending() {
                         drop_touch = true;
                         // Whatever the old page's touch area holds ends.
-                        window.dispatch_event(WindowEvent::PointerExited);
+                        screen.cancel();
                     }
                 }
                 Route::Hook => {}
-                // A pressed touch area gets `PointerEventKind.cancel`.
-                Route::TakeOver => window.dispatch_event(WindowEvent::PointerExited),
+                Route::TakeOver => screen.cancel(),
             }
         }
         enter(Stage::Timers);
-        slint::platform::update_timers_and_animations();
+        screen.update();
         // A page change requested during the touch handling above: shown
         // as a slide, which also renders the new page into both buffers.
         if let Some(direction) = transition::take() {
             enter(Stage::Render);
-            transitions.run(direction, &window, &mut display, rot).await;
-            // Slint drew the new page once and believes one buffer holds
-            // it; both do, but its next render repaints that region again
-            // (it assumes the buffers alternate). Do that now, while
+            transitions
+                .run(direction, &mut screen, &mut display, rot)
+                .await;
+            // The screen drew the new page once and believes one buffer
+            // holds it; both do, but its next render repaints that region
+            // again (it assumes the buffers alternate). Do that now, while
             // nothing moves, not at the first touch.
             other_buffer_stale = true;
             continue;
@@ -294,12 +278,13 @@ pub async fn run(
         let hook_active = hook.as_mut().is_some_and(|h| h.active());
         let catching_up = other_buffer_stale;
         if catching_up {
-            window.request_redraw();
+            screen.request_redraw();
         }
         if hook_active {
-            // Slint's `SwappedBuffers` assumes one render per flip: render
-            // (usually nothing) every frame the hook makes us flip.
-            window.request_redraw();
+            // The screen repaints what changed since a buffer was last
+            // drawn, assuming one render per flip: render (usually nothing)
+            // every frame the hook makes us flip.
+            screen.request_redraw();
         }
 
         // Waits for the previous flip, so this paces to the panel refresh.
@@ -316,53 +301,39 @@ pub async fn run(
             h.start(target, rot);
             hook_started = true;
         }
-        // Bounding box (x, y, width, height) of what Slint rendered, if it
-        // rendered anything.
-        let mut slint_box: Option<(i32, i32, u32, u32)> = None;
-        // Slint rendered, if only an empty region: the buffers must flip.
-        let mut slint_rendered = false;
         if full_repaints > 0 {
-            window.request_redraw();
+            screen.request_redraw();
         }
-        window.draw_if_needed(|renderer| {
-            slint_rendered = true;
-            // Both buffers are blank after waking: repaint all of each once.
-            renderer.set_repaint_buffer_type(if full_repaints > 0 {
-                RepaintBufferType::NewBuffer
-            } else {
-                RepaintBufferType::SwappedBuffers
-            });
+        // Both buffers are blank after waking: repaint all of each once.
+        let rendered = screen.render(rot, target, full_repaints > 0, &mut || {});
+        // The screen rendered, if only an empty region: the buffers must flip.
+        let screen_rendered = rendered.is_some();
+        if screen_rendered {
             full_repaints = full_repaints.saturating_sub(1);
-            renderer.set_rendering_rotation(RenderingRotation::NoRotation);
-            rot.begin(target);
-            let region = renderer.render_by_line(PpaLines { rot: &mut *rot });
-            rot.finish();
-            let (o, size) = (region.bounding_box_origin(), region.bounding_box_size());
-            if size.width > 0 && size.height > 0 {
-                slint_box = Some((o.x, o.y, size.width, size.height));
-            }
-            if t0.elapsed() > SLOW_FRAME {
-                let rects: Vec<_> = region
-                    .iter()
-                    .map(|(p, s)| (p.x, p.y, s.width, s.height))
-                    .collect();
-                log::warn!(
-                    "slint: slow frame {} ms, dirty {:?}",
-                    t0.elapsed().as_millis(),
-                    rects
-                );
-            }
-        });
-        // Landscape area Slint rendered.
-        let slint_area = slint_box.map(|(x, y, w, h)| {
+        }
+        // Bounding box (x, y, width, height) of what the screen rendered, if
+        // it rendered anything.
+        let screen_box = rendered.as_ref().and_then(|r| r.bounds);
+        if let Some(r) = &rendered
+            && t0.elapsed() > SLOW_FRAME
+        {
+            log::warn!(
+                "ui: slow frame {} ms, dirty {:?}",
+                t0.elapsed().as_millis(),
+                r.rects
+            );
+        }
+        // Landscape area the screen rendered.
+        let screen_area = screen_box.map(|(x, y, w, h)| {
             let (x, y) = (x.max(0) as usize, y.max(0) as usize);
             (x..x + w as usize, y..y + h as usize)
         });
         if let Some(h) = hook.as_mut() {
-            // Slint painted over the hook's area (e.g. its full repaints in
-            // the first frames): its strips may have landed after the hook's
-            // copy, so draw the hook again on top, in this frame.
-            if let Some((x, y)) = slint_area.clone()
+            // The screen painted over the hook's area (e.g. its full
+            // repaints in the first frames): its strips may have landed
+            // after the hook's copy, so draw the hook again on top, in this
+            // frame.
+            if let Some((x, y)) = screen_area.clone()
                 && h.overlaps(x, y)
             {
                 if hook_started {
@@ -376,8 +347,8 @@ pub async fn run(
             }
         }
 
-        other_buffer_stale = slint_box.is_some() && !catching_up;
-        if slint_rendered || hook_started {
+        other_buffer_stale = screen_box.is_some() && !catching_up;
+        if screen_rendered || hook_started {
             enter(Stage::Present);
             let render_time = t0.elapsed();
             // Always flip after a render, even an empty one (see above). The
@@ -389,20 +360,20 @@ pub async fn run(
                 waking = false;
                 power::set_asleep(false);
             }
-            stats.frame(render_time, slint_area.map_or(0, |(x, _)| x.len()));
+            stats.frame(render_time, screen_area.map_or(0, |(x, _)| x.len()));
             #[cfg(feature = "ui-bench")]
-            trace.presented(slint_box.unwrap_or_default());
+            trace.presented(screen_box.unwrap_or_default());
         }
 
-        if !window.has_active_animations() && !hook_active && !other_buffer_stale {
+        if !screen.animating() && !hook_active && !other_buffer_stale {
             stats.maybe_log();
-            // Background work first (one piece), then sleep until the next
-            // Slint timer or a touch.
+            // Background work first (one piece), then sleep until the
+            // screen's next timer or a touch.
             if hook.as_mut().is_some_and(|h| h.idle_work(rot)) {
                 continue;
             }
             enter(Stage::Sleep);
-            let wait = slint::platform::duration_until_next_timer_update().map_or(MAX_SLEEP, |d| {
+            let wait = screen.next_timer().map_or(MAX_SLEEP, |d| {
                 Duration::from_micros(d.as_micros() as u64).min(MAX_SLEEP)
             });
             if let Either::Second(ev) = select(Timer::after(wait), input::EVENTS.receive()).await {

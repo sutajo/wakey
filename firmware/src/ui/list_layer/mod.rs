@@ -66,16 +66,16 @@ pub use frames::Frames;
 pub use shared::{SharedLayer, SharedLayers};
 pub use swipe::{SwipeEnd, SwipePart};
 
+use super::dim;
 use super::input::{Phase, TouchEvent};
 use super::render_loop::{FrameHook, Route};
-use super::{dim, platform};
+use super::screen::Offscreen;
 use crate::display::dma2d::{Blit, FbCopy, OwnedPicture, Picture};
 use crate::display::ppa::{PpaRotator, Target};
 use crate::display::{HEIGHT, WIDTH};
 use core::ops::Range;
 use corners::CornerCaps;
 use embassy_time::{Duration, Instant};
-use slint::platform::software_renderer::MinimalSoftwareWindow;
 use std::rc::Rc;
 use swipe::Swipe;
 use timing::Timing;
@@ -223,7 +223,7 @@ pub struct ListLayer<S: ListSource> {
     blank_epoch: u32,
     /// Row and stamp held by each slot.
     slot_row: Vec<Option<(usize, u64)>>,
-    row_window: Rc<MinimalSoftwareWindow>,
+    row_window: Rc<dyn Offscreen>,
     source: S,
     dma: FbCopy,
     /// Copies of this frame after the first, started in `finish`.
@@ -265,7 +265,7 @@ pub struct ListLayer<S: ListSource> {
 impl<S: ListSource> ListLayer<S> {
     /// `row_window` must be the offscreen window of the row component
     /// (`width × row_h`).
-    pub fn new(layout: Layout, row_window: Rc<MinimalSoftwareWindow>, source: S) -> Self {
+    pub fn new(layout: Layout, row_window: Rc<dyn Offscreen>, source: S) -> Self {
         Self::new_in(layout, row_window, source, None)
     }
 
@@ -273,7 +273,7 @@ impl<S: ListSource> ListLayer<S> {
     /// [`Self::buffers`]) instead of its own.
     pub fn new_in(
         layout: Layout,
-        row_window: Rc<MinimalSoftwareWindow>,
+        row_window: Rc<dyn Offscreen>,
         source: S,
         shared: Option<Rc<Buffers>>,
     ) -> Self {
@@ -458,7 +458,7 @@ impl<S: ListSource> ListLayer<S> {
         self.source.prepare(i);
         let target = self.row_target(self.layer, slot);
         let t = Instant::now();
-        platform::render_offscreen(&self.row_window, rot, target);
+        self.row_window.render(rot, target);
         self.slot_row[slot] = Some((i, stamp));
         self.timing.row_rendered(t.elapsed(), self.composing);
     }
@@ -721,14 +721,14 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
     fn pointer(&mut self, ev: &TouchEvent) -> Route {
         if !self.source.shown() || self.source.covered() {
             self.touch = Touch::None;
-            return Route::Slint;
+            return Route::Screen;
         }
         let at = ev.at.as_micros();
         let y = ev.y - self.layout.y as f32;
         match (ev.phase, self.touch) {
             (Phase::Down, _) if !self.contains(ev) => {
                 self.touch = Touch::None;
-                Route::Slint
+                Route::Screen
             }
             (Phase::Down, _) if self.swipe.is_some() => {
                 // A swiped row still snapping: this touch is ignored.
@@ -748,7 +748,7 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
             }
             (Phase::Down, _) => {
                 self.touch = Touch::Pending(ev.x, ev.y);
-                Route::Slint
+                Route::Screen
             }
             (Phase::Move, Touch::Pending(x0, y0)) => {
                 let (dx, dy) = ((ev.x - x0).abs(), (ev.y - y0).abs());
@@ -757,7 +757,7 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
                     if self.content_h() <= self.layout.height {
                         // Nothing to scroll: the page ignores the drag.
                         self.touch = Touch::Slint;
-                        Route::Slint
+                        Route::Screen
                     } else {
                         self.start_scroll(y, at);
                         self.touch = Touch::Scroll;
@@ -778,11 +778,11 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
                         }
                         None => {
                             self.touch = Touch::Slint;
-                            Route::Slint
+                            Route::Screen
                         }
                     }
                 } else {
-                    Route::Slint
+                    Route::Screen
                 }
             }
             (Phase::Move, Touch::Swipe) => {
@@ -818,9 +818,9 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
             }
             (Phase::Up, _) => {
                 self.touch = Touch::None;
-                Route::Slint
+                Route::Screen
             }
-            (Phase::Move, _) => Route::Slint,
+            (Phase::Move, _) => Route::Screen,
         }
     }
 

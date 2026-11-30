@@ -111,7 +111,7 @@ impl FrameHook for SharedLayers {
     fn pointer(&mut self, ev: &TouchEvent) -> Route {
         self.claim();
         if self.lent {
-            return Route::Slint;
+            return Route::Screen;
         }
         self.owner().pointer(ev)
     }

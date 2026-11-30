@@ -1,12 +1,13 @@
 //! Page transitions: the new page slides in (sideways, or up from the
 //! bottom for the alarm list over the clock), pushing the old one out,
-//! composed by the 2D-DMA. Slint renders a page change in 40–60 ms, too slow
-//! to animate it frame by frame; instead the new page is rendered once into
-//! a picture of its own and the two pictures are copied into the frame
-//! buffer at moving offsets (~14 ms of DMA per frame, the panel's rate).
+//! composed by the 2D-DMA. The screen renders a page change in 40–60 ms,
+//! too slow to animate it frame by frame; instead the new page is rendered
+//! once into a picture of its own and the two pictures are copied into the
+//! frame buffer at moving offsets (~14 ms of DMA per frame, the panel's
+//! rate).
 //!
-//! The slide starts at once, while Slint still renders the new page: the
-//! frames are driven from the renderer's line callback ([`Slide::poll`],
+//! The slide starts at once, while the screen still renders the new page:
+//! the frames are driven from the render's line callback ([`Slide::poll`],
 //! every ~70 µs; the DMA does the copying, the CPU only starts copies and
 //! flips). Until the new page is rendered, its part of the screen shows the
 //! background colour; the slide starts slowly (ease in and out), so by then
@@ -16,25 +17,21 @@
 //! loop then runs [`Transitions::run`] instead of its next frame:
 //! 1. the screen as shown is copied into the "old" picture (the first DMA
 //!    job, before any frame);
-//! 2. Slint renders its dirty region (the new page) into "new" through the
-//!    PPA while the slide runs; anything outside that region is copied
+//! 2. the screen renders its dirty region (the new page) into "new" through
+//!    the PPA while the slide runs; anything outside that region is copied
 //!    from "old";
 //! 3. after [`DURATION`] both frame buffers get "new", so they hold what
-//!    Slint believes it drew.
+//!    the screen believes it drew.
 //!
 //! Touches during the transition are dropped.
 
 use super::input;
-use super::platform::PpaLines;
+use super::screen::Screen;
 use crate::display::dma2d::{Blit, FbCopy, OwnedPicture, Picture};
 use crate::display::ppa::{PpaRotator, Target};
 use crate::display::{Display, HEIGHT, WIDTH};
-use core::ops::Range;
 use core::sync::atomic::{AtomicU8, AtomicU16, Ordering};
 use embassy_time::{Duration, Instant};
-use slint::platform::software_renderer::{
-    LineBufferProvider, MinimalSoftwareWindow, RenderingRotation, Rgb565Pixel,
-};
 use std::collections::VecDeque;
 
 /// Length of the slide.
@@ -122,11 +119,11 @@ impl Transitions {
         }
     }
 
-    /// Shows the page change Slint has pending as a slide.
+    /// Shows the page change the screen has pending as a slide.
     pub async fn run(
         &mut self,
         direction: Direction,
-        window: &MinimalSoftwareWindow,
+        screen: &mut dyn Screen,
         display: &mut Display,
         rot: &mut PpaRotator,
     ) {
@@ -151,27 +148,14 @@ impl Transitions {
         slide.jobs.push_back(whole(front, slide.old));
 
         // 2. The new page, while the slide runs (only the PPA writes "new").
-        let mut region = None;
-        window.request_redraw();
-        window.draw_if_needed(|renderer| {
-            renderer.set_rendering_rotation(RenderingRotation::NoRotation);
-            rot.begin(Target::frame_buffer(slide.new));
-            let r = renderer.render_by_line(Polling {
-                lines: PpaLines { rot: &mut *rot },
-                slide: &mut slide,
-                display: &mut *display,
-            });
-            rot.finish();
-            let (o, s) = (r.bounding_box_origin(), r.bounding_box_size());
-            region = Some((
-                o.x.max(0) as usize,
-                o.y.max(0) as usize,
-                s.width as usize,
-                s.height as usize,
-            ));
-        });
+        screen.request_redraw();
+        let target = Target::frame_buffer(slide.new);
+        let region = screen
+            .render(rot, target, false, &mut || slide.poll(display))
+            .and_then(|r| r.bounds)
+            .map(|(x, y, w, h)| (x.max(0) as usize, y.max(0) as usize, w as usize, h as usize));
         let rendered = started.elapsed();
-        // Whatever Slint did not repaint is as it was on screen.
+        // Whatever the screen did not repaint is as it was on screen.
         for (x, y, w, h) in outside(region.unwrap_or_default()) {
             slide
                 .jobs
@@ -371,27 +355,6 @@ fn ease(t: f32) -> f32 {
         4.0 * t * t * t
     } else {
         1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
-
-/// Slint's line output to the PPA, driving the slide in between.
-struct Polling<'a, 'b> {
-    lines: PpaLines<'a>,
-    slide: &'a mut Slide<'b>,
-    display: &'a mut Display,
-}
-
-impl LineBufferProvider for Polling<'_, '_> {
-    type TargetPixel = Rgb565Pixel;
-
-    fn process_line(
-        &mut self,
-        line: usize,
-        range: Range<usize>,
-        render_fn: impl FnOnce(&mut [Self::TargetPixel]),
-    ) {
-        self.slide.poll(self.display);
-        self.lines.process_line(line, range, render_fn);
     }
 }
 

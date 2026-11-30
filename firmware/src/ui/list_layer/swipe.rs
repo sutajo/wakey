@@ -6,7 +6,7 @@ use super::{Layout, ListLayer, ListSource, SETTLE_FRAMES, Touch};
 use crate::display::HEIGHT;
 use crate::display::dma2d::{Blit, Picture};
 use crate::display::ppa::{PpaRotator, Target};
-use crate::ui::{dim, platform};
+use crate::ui::dim;
 use core::ops::Range;
 use embassy_time::{Duration, Instant};
 
@@ -117,7 +117,7 @@ impl<S: ListSource> ListLayer<S> {
     ) {
         self.source.prepare_swipe(row, part);
         let target = self.row_target(self.swipe_pics, slot);
-        platform::render_offscreen(&self.row_window, rot, target);
+        self.row_window.render(rot, target);
     }
 
     /// One frame of a swipe: renders missing pictures, advances a snap, and

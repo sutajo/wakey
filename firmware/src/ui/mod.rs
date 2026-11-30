@@ -5,7 +5,10 @@
 //! `(x, y)` lands at panel column `y`, row `1279 - x` (the PPA rotates
 //! 90° counter-clockwise). The landscape top edge is the panel's left edge.
 //!
-//! - [`platform`]: Slint platform and windows, rendering through the PPA.
+//! - [`screen`]: what the rest needs of the UI framework ([`screen::Screen`],
+//!   [`screen::Offscreen`]), whichever draws.
+//! - [`platform`]: Slint platform and windows, rendering through the PPA;
+//!   the Slint [`screen::Screen`].
 //! - [`render_loop`]: the frame loop and the [`render_loop::FrameHook`]
 //!   extension point.
 //! - [`list_layer`]: a scrolling list composed by DMA (a `FrameHook`).
@@ -27,6 +30,7 @@ pub mod list_layer;
 pub mod platform;
 pub mod power;
 pub mod render_loop;
+pub mod screen;
 pub mod stats;
 #[cfg(feature = "ui-bench")]
 pub mod trace;

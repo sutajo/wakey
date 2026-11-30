@@ -55,7 +55,8 @@ src/
 │  ├─ texts.rs         the language's texts: the pages' labels, what the services report
 │  └─ bench.rs         scripted gestures for measuring (feature ui-bench)
 ├─ ui/
-│  ├─ platform.rs      Slint platform, windows, rendering through the PPA
+│  ├─ screen.rs        what the loop, slides and lists need of the UI framework (Screen, Offscreen)
+│  ├─ platform.rs      Slint platform, windows, rendering through the PPA; the Slint Screen
 │  ├─ render_loop.rs   frame loop, FrameHook, touch routing
 │  ├─ list_layer/      list scrolled by 2D-DMA from a row ring, Slint when still:
 │  │                   mod.rs (ring, scrolling, touch), swipe.rs, corners.rs, shared.rs, timing.rs
@@ -140,7 +141,7 @@ Flash a build without the feature afterwards.
 
 **Try photos without an iPhone.** `WAKEY_PHOTO_DEMO_A=a.jpg WAKEY_PHOTO_DEMO_B=b.jpg cargo run --release --bin wakey --features photo-demo` (JPEGs a few hundred KB small: they are in the image, so in PSRAM). The log shows the conversions (`photos: … converted in … ms`), the loads (`backdrop: … loaded in … ms`) and the changes (`background: next photo …`). The demo build has ~480 KB less PSRAM, so a 12 MP photo may wait for the first Wi-Fi session to end before it converts. `tools/ui-preview --photo=x.jpg` shows a photo behind the clock face on the host.
 
-**Measure performance.** Frame statistics are logged once per second (`slint/ppa: 66.1 fps (panel 66.1 Hz), render avg …`), with free internal, DMA and PSRAM memory and the largest DMA and PSRAM blocks. A Slint render over 35 ms logs its dirty rectangles (`slint: slow frame …`). `--features task-stats` logs CPU time per task.
+**Measure performance.** Frame statistics are logged once per second (`ui/ppa: 66.1 fps (panel 66.1 Hz), render avg …`), with free internal, DMA and PSRAM memory and the largest DMA and PSRAM blocks. A render over 35 ms logs its dirty rectangles (`ui: slow frame …`). `--features task-stats` logs CPU time per task.
 
 **Test the alarm.** `WAKEY_ALARM=HH:MM cargo run --release --bin wakey` a few minutes ahead; the log shows `alarm: Ringing …`, `uac: stream on`, and `alarm: Idle` after the ring timeout. Unit tests for the rules are in `wakey-core/src/alarm.rs`.
 
