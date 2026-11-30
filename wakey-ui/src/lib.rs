@@ -9,6 +9,7 @@
 //! No ESP dependencies: tested on the host, used by the firmware.
 
 pub mod color;
+pub mod controls;
 pub mod custom;
 pub mod damage;
 pub mod font;
