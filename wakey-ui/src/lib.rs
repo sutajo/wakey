@@ -22,6 +22,7 @@ pub mod scene;
 pub mod spike;
 pub mod text;
 pub mod theme;
+pub mod wheel;
 pub mod widgets;
 
 pub use color::Color;

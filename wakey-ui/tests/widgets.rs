@@ -322,3 +322,74 @@ fn marquee_scrolls_only_what_is_too_wide() {
     );
     save("marquee", &fb);
 }
+
+#[derive(Clone, Debug, PartialEq)]
+struct Hours {
+    wheel: wakey_ui::wheel::WheelState,
+    now: Duration,
+    clicks: u32,
+}
+
+fn hours(s: &Hours) -> impl View<Color, Hours> + use<> {
+    use wakey_ui::wheel::{ROW_H, WIDTH, wheel};
+    ZStack::new((
+        // The page's selection band behind the middle row.
+        RoundedRectangle::new(22)
+            .foreground_color(theme::SURFACE)
+            .frame_sized(WIDTH, ROW_H)
+            .offset(0, 2 * ROW_H as i32),
+        wheel(&s.wheel, |h: &mut Hours, g| {
+            let now = h.now;
+            h.clicks += h.wheel.gesture(g, now).ticked;
+        }),
+    ))
+    .with_alignment(Alignment::TopLeading)
+    .offset(300, 120)
+}
+
+#[test]
+fn wheel_by_touch() {
+    let mut scene = Scene::new(
+        Hours {
+            wheel: wakey_ui::wheel::WheelState::new(24, 7),
+            now: Duration::ZERO,
+            clicks: 0,
+        },
+        hours,
+    );
+    let mut region = Region::default();
+    scene.record(Duration::ZERO, &mut region);
+    // Drag up 1.5 rows slowly from the middle row (y 120 + 192 + 48).
+    let (x, y) = (385, 360);
+    scene.touch(Phase::Started, x, y);
+    for i in 1..=12 {
+        scene.state_mut().now = Duration::from_millis(i * 40);
+        scene.touch(Phase::Moved, x, y - i as i32 * 12);
+    }
+    assert_eq!(scene.state().clicks, 2);
+    let mut fb = vec![0u16; W * H];
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(500), &mut region);
+    draw(
+        scene.list(),
+        &Region::full(wakey_ui::Rect::new(0, 0, W as i32, H as i32)),
+        &mut fb,
+    );
+    save("wheel-dragging", &fb);
+    scene.state_mut().now = Duration::from_millis(900);
+    scene.touch(Phase::Ended, x, y - 144);
+    // The page's timer: ticks until it rests.
+    let mut edited = None;
+    while scene.state().wheel.moving() {
+        edited = scene.state_mut().wheel.tick().edited.or(edited);
+    }
+    assert_eq!(edited, Some(9));
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(1500), &mut region);
+    draw(
+        scene.list(),
+        &Region::full(wakey_ui::Rect::new(0, 0, W as i32, H as i32)),
+        &mut fb,
+    );
+    save("wheel-rest", &fb);
+}
