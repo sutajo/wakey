@@ -98,11 +98,16 @@ impl From<&Rectangle> for Rect {
 /// What an operation draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// The shape filled; a rounded rectangle with `radius` (0: square
-    /// corners; a circle is a square with half its side).
-    Fill { radius: i32 },
-    /// The shape's outline, `width` pixels inside its edge.
-    Stroke { radius: i32, width: i32 },
+    /// A rectangle as Slint draws one: filled with the operation's colour,
+    /// a border `border` pixels wide inside its edge in `border_color`, and
+    /// corner radii (top left, top right, bottom right, bottom left; all 0:
+    /// square; a circle is a square with half its side). buoyant's fill and
+    /// the stroke of the same shape after it become one (`Recorder`).
+    Rect {
+        radii: [i32; 4],
+        border: i32,
+        border_color: Color,
+    },
     /// `count` glyphs from `first` in [`DisplayList::glyphs`], of font
     /// `font` (index in [`FONTS`]).
     Glyphs { font: u8, first: u32, count: u32 },
@@ -207,19 +212,21 @@ impl<'a> Recorder<'a> {
         Some(c.with_alpha(a as u8))
     }
 
-    fn push(&mut self, kind: Kind, shape: Rect, bounds: Rect, color: Color) {
-        if bounds.is_empty() || color.a == 0 {
-            return;
-        }
+    /// The hash of `op` (its own field not counted).
+    fn hash(&self, op: &Op) -> u64 {
+        let color = |c: &Color| i64::from(u32::from_le_bytes([c.r, c.g, c.b, c.a]));
         let mut h = Fnv::new();
-        match &kind {
-            Kind::Fill { radius } => {
+        match &op.kind {
+            Kind::Rect {
+                radii,
+                border,
+                border_color,
+            } => {
                 h.word(1);
-                h.word(i64::from(*radius));
-            }
-            Kind::Stroke { radius, width } => {
-                h.word(2);
-                h.word(i64::from(*radius) << 32 | i64::from(*width));
+                h.word(i64::from(radii[0]) << 32 | i64::from(radii[1] as u32));
+                h.word(i64::from(radii[2]) << 32 | i64::from(radii[3] as u32));
+                h.word(i64::from(*border));
+                h.word(color(border_color));
             }
             Kind::Glyphs { font, first, count } => {
                 h.word(3);
@@ -234,18 +241,64 @@ impl<'a> Recorder<'a> {
                 h.word(i64::from(*id));
             }
         }
-        h.rect(&shape);
-        h.rect(&bounds);
-        h.word(i64::from(u32::from_le_bytes([
-            color.r, color.g, color.b, color.a,
-        ])));
-        self.list.ops.push(Op {
+        h.rect(&op.shape);
+        h.rect(&op.bounds);
+        h.word(color(&op.color));
+        h.0
+    }
+
+    fn push(&mut self, kind: Kind, shape: Rect, bounds: Rect, color: Color) {
+        if bounds.is_empty() {
+            return;
+        }
+        let border_visible = matches!(&kind, Kind::Rect { border, border_color, .. } if *border > 0 && border_color.a > 0);
+        if color.a == 0 && !border_visible {
+            return;
+        }
+        let mut op = Op {
             kind,
             shape,
             bounds,
             color,
-            hash: h.0,
-        });
+            hash: 0,
+        };
+        op.hash = self.hash(&op);
+        self.list.ops.push(op);
+    }
+
+    /// Records a stroke: merged into the fill of the same shape just before
+    /// it, if there is one (Slint draws a rectangle's fill and border as one
+    /// item, blending the border's inner edge into the fill); else a
+    /// rectangle with only a border.
+    fn push_stroke(
+        &mut self,
+        shape: Rect,
+        bounds: Rect,
+        radii: [i32; 4],
+        width: i32,
+        color: Color,
+    ) {
+        if let Some(last) = self.list.ops.last()
+            && last.shape == shape
+            && last.bounds == bounds
+            && matches!(last.kind, Kind::Rect { radii: r, border: 0, .. } if r == radii)
+        {
+            let mut op = self.list.ops.pop().expect("last");
+            op.kind = Kind::Rect {
+                radii,
+                border: width,
+                border_color: color,
+            };
+            op.hash = self.hash(&op);
+            self.list.ops.push(op);
+            return;
+        }
+        let kind = Kind::Rect {
+            radii,
+            border: width,
+            border_color: color,
+        };
+        self.push(kind, shape, bounds, Color::TRANSPARENT);
     }
 
     /// The shape in screen pixels as (rectangle, corner radius), or `None`
@@ -304,7 +357,12 @@ impl RenderTarget for Recorder<'_> {
 
     fn clear(&mut self, color: Color) {
         let all = self.clip();
-        self.push(Kind::Fill { radius: 0 }, all, all, color);
+        let kind = Kind::Rect {
+            radii: [0; 4],
+            border: 0,
+            border_color: Color::TRANSPARENT,
+        };
+        self.push(kind, all, all, color);
     }
 
     fn clip_rect(&self) -> Rectangle {
@@ -355,7 +413,12 @@ impl RenderTarget for Recorder<'_> {
             return;
         };
         let bounds = rect.intersect(&self.clip());
-        self.push(Kind::Fill { radius }, rect, bounds, color);
+        let kind = Kind::Rect {
+            radii: [radius; 4],
+            border: 0,
+            border_color: Color::TRANSPARENT,
+        };
+        self.push(kind, rect, bounds, color);
     }
 
     fn stroke<C: Into<Color>>(
@@ -373,8 +436,19 @@ impl RenderTarget for Recorder<'_> {
             return;
         };
         let width = (stroke.width as i32).max(1);
+        // buoyant's `stroked` (inner) hands over the shape inset by half the
+        // width, to stroke along its line; Slint draws a border inside the
+        // whole shape, the same pixels: grow it back.
+        let half = width / 2;
+        let rect = Rect::new(
+            rect.x - half,
+            rect.y - half,
+            rect.w + 2 * half,
+            rect.h + 2 * half,
+        );
+        let radius = if radius > 0 { radius + half } else { 0 };
         let bounds = rect.intersect(&self.clip());
-        self.push(Kind::Stroke { radius, width }, rect, bounds, color);
+        self.push_stroke(rect, bounds, [radius; 4], width, color);
     }
 
     fn draw_glyphs<C: Into<Color>, F: FontRender<Color>>(

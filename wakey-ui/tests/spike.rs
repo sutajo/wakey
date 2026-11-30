@@ -131,3 +131,37 @@ fn icons() {
     draw(scene.list(), &region, &mut fb);
     save("spike-icons", &fb);
 }
+
+/// A card with an outline, as Slint's `Rectangle { background; border-* }`:
+/// buoyant's fill and the stroke of the same shape become one operation.
+#[test]
+fn fill_and_border_are_one_operation() {
+    use buoyant::view::prelude::*;
+    use wakey_ui::recorder::Kind;
+    use wakey_ui::{Color, theme};
+    fn view(_: &()) -> impl View<Color, ()> + use<> {
+        ZStack::new((
+            RoundedRectangle::new(28).foreground_color(theme::CARD),
+            RoundedRectangle::new(28)
+                .stroked(2)
+                .foreground_color(theme::OUTLINE),
+        ))
+        .frame_sized(600, 300)
+    }
+    let mut scene = Scene::new((), view);
+    let mut fb = vec![0u16; W * H];
+    let mut region = Region::default();
+    scene.record(Duration::ZERO, &mut region);
+    let ops = &scene.list().ops;
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    assert!(matches!(
+        ops[0].kind,
+        Kind::Rect {
+            border: 2,
+            radii: [28, 28, 28, 28],
+            ..
+        }
+    ));
+    draw(scene.list(), &region, &mut fb);
+    save("spike-card", &fb);
+}
