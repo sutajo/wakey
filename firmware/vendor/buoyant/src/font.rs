@@ -25,10 +25,14 @@ pub trait Font {
 // As-is, it limits to basically just embedded-graphics capable fonts.
 // For now, I don't think it's worth allowing outside implementations
 // until a better solution is determined
+#[allow(dead_code)] // wakey patch: no longer a bound of `FontRender`
 pub(crate) trait Sealed {}
 
-#[expect(private_bounds)]
-pub trait FontRender<Color>: Font + Sealed {
+// wakey patch: not sealed, so a font outside the crate (Wakey's
+// pre-rendered glyphs) can be drawn by `Text`. Its render target draws
+// the glyphs itself (`RenderTarget::draw_glyphs`), so `draw` may do
+// nothing. Upstream: `pub trait FontRender<Color>: Font + Sealed`.
+pub trait FontRender<Color>: Font {
     /// Render the character by drawing to a surface.
     fn draw(
         &self,

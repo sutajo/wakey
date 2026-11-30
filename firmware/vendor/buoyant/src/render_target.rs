@@ -94,6 +94,23 @@ pub trait RenderTarget {
         conservative_bounds: &Rectangle,
     );
 
+    /// wakey patch: draws something only the target knows, by `id` (an
+    /// icon, a picture, a gradient), filling `bounds`. `transform` and
+    /// `brush` are as for [`fill`](Self::fill): relative to the active
+    /// layer, and the brush colour for whatever the target tints (an
+    /// icon). Buoyant's own targets draw nothing for it. Lets a view hand
+    /// the target a picture as one operation instead of pixel by pixel
+    /// through [`raw_surface`](Self::raw_surface).
+    fn draw_custom<C: Into<Self::ColorFormat>>(
+        &mut self,
+        transform: impl Into<LinearTransform>,
+        brush: &impl Brush<ColorFormat = C>,
+        bounds: &Rectangle,
+        id: u32,
+    ) {
+        let _ = (transform.into(), brush, bounds, id);
+    }
+
     /// Obtain a raw surface to directly write pixels, with its origin at
     /// `origin` in the local coordinate space.
     ///
