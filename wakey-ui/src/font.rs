@@ -102,7 +102,7 @@ impl<C> FontRender<C> for PrerenderedFont {
 include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
 
 /// Every font, in the order the display list refers to them by.
-pub static FONTS: [&PrerenderedFont; 2] = [&INTER_40, &INTER_280];
+pub static FONTS: [&PrerenderedFont; 5] = [&INTER_30, &INTER_40, &INTER_64, &INTER_72, &INTER_280];
 
 /// The index in [`FONTS`] of the font at `font`'s address, if it is one.
 pub fn font_index<F>(font: &F) -> Option<u8> {

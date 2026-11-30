@@ -2,16 +2,55 @@
 //! 8-bit coverage maps (`$OUT_DIR/<name>.alpha`) and a glyph table per size
 //! (`$OUT_DIR/fonts.rs`, `include!`d by `src/font.rs`). Drawing then only
 //! blends rows of coverage: no font file and no rasterizer on the device.
+//!
+//! The text sizes (30 and 40 px) get ASCII, every character of the
+//! languages' texts (`wakey-core/lang/*.json`) and [`EXTRA`] for what
+//! comes from outside (names, track titles); the number sizes what numbers
+//! need. A character missing from a size draws as nothing.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
+
+/// Characters for names, file names and track titles: accented letters of
+/// the Latin alphabets, typographic quotes and dashes (the glyph list
+/// `firmware/ui/wakey.slint` had for Slint).
+const EXTRA: &str =
+    "ÄÖÜäöüßéèàç…·×–„“’‘‚”—«»‹›¡¿ÀÁÂÃÅÆÇÈÉÊËÌÍÎÏÑÒÓÔÕØÙÚÛÝàáâãåæêëìíîïñòóôõøùúûýÿœŒšŠžŽłŁ→";
 
 /// One pre-rendered size: its `static`'s name, pixel size and characters.
 struct Size {
     name: &'static str,
     px: u16,
     chars: String,
+}
+
+/// Every character in the strings of the JSON files in `dir`.
+fn language_chars(dir: &Path) -> String {
+    fn walk(v: &serde_json::Value, out: &mut String) {
+        match v {
+            serde_json::Value::String(s) => out.push_str(s),
+            serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut out = String::new();
+    let mut files: Vec<_> = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .map(|e| e.expect("dir entry").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
+    files.sort();
+    for path in files {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let text = fs::read_to_string(&path).expect("language file");
+        let value: serde_json::Value =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        walk(&value, &mut out);
+    }
+    out
 }
 
 fn main() {
@@ -23,10 +62,29 @@ fn main() {
         fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).expect("Inter Medium");
 
     let ascii: String = (' '..='~').collect();
+    let text = format!(
+        "{ascii}{EXTRA}{}",
+        language_chars(&manifest.join("../wakey-core/lang"))
+    );
     let sizes = [
+        Size {
+            name: "INTER_30",
+            px: 30,
+            chars: text.clone(),
+        },
         Size {
             name: "INTER_40",
             px: 40,
+            chars: text,
+        },
+        Size {
+            name: "INTER_64",
+            px: 64,
+            chars: ascii.clone(),
+        },
+        Size {
+            name: "INTER_72",
+            px: 72,
             chars: ascii,
         },
         Size {
