@@ -1,0 +1,58 @@
+# Vendored from riley-williams/buoyant at 9045151 (main, 0.8.0-alpha.1,
+# unpublished); the upstream manifest is Cargo.toml.orig. This one drops
+# what only the upstream repository uses: its workspace (and the lints it
+# inherits from it), the examples and the dev-dependencies. Changes to
+# the sources are marked "wakey patch" (vendor/README.md).
+
+[package]
+name = "buoyant"
+version = "0.8.0-alpha.1"
+authors = ["Riley Williams"]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "SwiftUI-like UIs in Rust for embedded devices"
+readme = "README.md"
+repository = "https://github.com/riley-williams/buoyant"
+autoexamples = false
+autotests = false
+autobenches = false
+
+[features]
+default = ["embedded-graphics"]
+std = []
+embedded-graphics = [
+  "dep:embedded-graphics",
+  "dep:embedded-graphics-core",
+  "dep:u8g2-fonts",
+]
+embedded-graphics-simulator = [
+  "embedded-graphics",
+  "dep:embedded-graphics-simulator",
+]
+rusttype-fonts = [
+  "std",
+  "embedded-graphics",
+  "dep:rusttype",
+  "dep:embedded-ttf",
+]
+crossterm = ["std", "dep:crossterm"]
+
+[dependencies]
+crossterm = { version = ">=0.28.0, <0.30.0", optional = true }
+embedded-graphics-core = { version = "^0.4", optional = true }
+embedded-graphics = { version = "^0.8", optional = true }
+u8g2-fonts = { version = "0.8.0", optional = true, features = [
+  "embedded_graphics_textstyle",
+] }
+heapless = "^0.9.1"
+fixed = "^1.29"
+fixed-macro = "^1.2.0"
+paste = "1.0.15"
+embedded-touch = "^0.3.0"
+embedded-graphics-simulator = { version = "0.8.0", default-features = false, features = [
+  "with-sdl",
+], optional = true }
+embedded-ttf = { version = "^0.2.2", optional = true, default-features = false, features = [
+  "std",
+] }
+rusttype = { version = "^0.9.3", optional = true }
