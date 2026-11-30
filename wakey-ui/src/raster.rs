@@ -447,6 +447,7 @@ fn draw_op(list: &DisplayList, op: &Op, y: i32, lo: i32, hi: i32, x0: i32, px: &
 
 /// The part of picture `pic` (at `s`'s top left, 1:1) on line `y` within
 /// `lo..hi`, at opacity `alpha`.
+#[allow(clippy::too_many_arguments)] // the line's coordinates, as rect_span's
 fn picture_span(
     px: &mut [u16],
     x0: i32,
