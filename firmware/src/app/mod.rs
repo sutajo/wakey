@@ -231,7 +231,7 @@ async fn app(
     // or the built-in one if none is connected, while an alarm rings.
     let player = Player::new();
     let builtin = BuiltinSpeaker::start(codec, i2c.clone(), ioexp.clone(), player.source());
-    input::start(i2c.clone(), ioexp.clone());
+    input::start(i2c.clone(), ioexp.clone(), display.variant());
     let speaker = UsbAudio::start(ioexp.switch(Pin::Usb5vEn), player.source()).expect("USB host");
     let alarm = Rc::new(RefCell::new(AlarmClock::new(
         config.alarms,

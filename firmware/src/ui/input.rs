@@ -68,14 +68,20 @@ pub fn restart_idle() {
 /// The touch events, oldest first; the render loop takes them out.
 pub static EVENTS: Channel<CriticalSectionRawMutex, TouchEvent, 32> = Channel::new();
 
-/// Touch panel coordinates → landscape UI coordinates. The touch
-/// controller's origin is rotated 180° against the display memory (whose
-/// mapping is in the [`crate::ui`] docs): landscape x = touch y, landscape
-/// y = WIDTH-1 - touch x. Checked on the device (drag direction, list area).
-fn to_landscape(px: u16, py: u16) -> (f32, f32) {
-    let x = (py as usize).min(display::HEIGHT - 1) as f32;
-    let y = (display::WIDTH - 1).saturating_sub(px as usize) as f32;
-    (x, y)
+/// Touch panel coordinates → landscape UI coordinates. The ST7123's touch
+/// controller has its origin rotated 180° against the display memory
+/// (whose mapping is in the [`crate::ui`] docs): landscape x = touch y,
+/// landscape y = WIDTH-1 - touch x. Checked on the device (drag direction,
+/// list area). With `turned` (the ST7121, `PanelVariant::touch_turned`)
+/// both axes run the other way.
+fn to_landscape(px: u16, py: u16, turned: bool) -> (f32, f32) {
+    let py = (py as usize).min(display::HEIGHT - 1);
+    let px = (px as usize).min(display::WIDTH - 1);
+    if turned {
+        ((display::HEIGHT - 1 - py) as f32, px as f32)
+    } else {
+        (py as f32, (display::WIDTH - 1 - px) as f32)
+    }
 }
 
 /// Moves dropped because [`EVENTS`] was full, for the log.
@@ -135,17 +141,19 @@ fn reset_controller(bus: &SharedI2c, ioexp: &IoExpanders) {
 /// could otherwise hold it off while it decodes; a poll takes well under
 /// a millisecond. Without it the clock cannot be operated, so a failed
 /// start is fatal, like that of the other threads the clock needs.
-pub fn start(bus: SharedI2c, ioexp: IoExpanders) {
+/// `variant` says which way the touch coordinates run.
+pub fn start(bus: SharedI2c, ioexp: IoExpanders, variant: display::PanelVariant) {
+    let turned = variant.touch_turned();
     crate::runtime::Thread::new(c"touch", 6 * 1024)
         .core(Core::Core1)
         .priority(6)
-        .spawn(move || poll(bus, ioexp))
+        .spawn(move || poll(bus, ioexp, turned))
         .expect("touch thread");
 }
 
 /// Polls the touch controller forever (shares the system I2C bus), and
 /// resets it after a burst of failed reads.
-fn poll(bus: SharedI2c, ioexp: IoExpanders) {
+fn poll(bus: SharedI2c, ioexp: IoExpanders, turned: bool) {
     let mut down = false;
     let mut last = (0.0, 0.0);
     let mut errors = 0u32;
@@ -164,7 +172,7 @@ fn poll(bus: SharedI2c, ioexp: IoExpanders) {
             Ok(Some((px, py))) => {
                 empty = 0;
                 restart_idle();
-                let (x, y) = to_landscape(px, py);
+                let (x, y) = to_landscape(px, py, turned);
                 let phase = if down { Phase::Move } else { Phase::Down };
                 if phase == Phase::Down || (x, y) != last {
                     queue(TouchEvent {

@@ -76,8 +76,8 @@ async fn app() {
         ioexp,
         ..
     } = Board::init().expect("board init");
-    input::start(i2c, ioexp);
     let variant = display.variant();
+    input::start(i2c, ioexp, variant);
     let mut rot = PpaRotator::new().expect("PPA");
 
     let window = platform::init();

@@ -79,6 +79,13 @@ impl PanelTiming {
 }
 
 impl PanelVariant {
+    /// Whether the touch controller reports its coordinates turned 180°
+    /// against the ST7123's (`ui::input`). Seen on an ST7121 unit: a tap on
+    /// the top right corner arrived at the bottom left.
+    pub fn touch_turned(self) -> bool {
+        self == PanelVariant::St7121
+    }
+
     /// Timings from M5Stack's M5GFX (`esp32p4_board_data.hpp`, the values
     /// M5Stack's own firmware uses). Espressif's BSP runs the panels slower
     /// (60/70 MHz); at 58 Hz the ST7123 flickers visibly in black.

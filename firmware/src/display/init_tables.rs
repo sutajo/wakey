@@ -338,7 +338,8 @@ pub(super) static ST7123_INIT: &[InitCmd] = &[
     InitCmd::new(0x35, &[0x00], 0),
 ];
 
-/// 28 commands, from esp-bsp `m5stack_tab5/priv_include/disp_init_data_st7121.h`.
+/// 28 commands from esp-bsp `m5stack_tab5/priv_include/disp_init_data_st7121.h`,
+/// plus sleep out and display on.
 pub(super) static ST7121_INIT: &[InitCmd] = &[
     InitCmd::new(0x60, &[0x71, 0x21, 0xA2], 0),
     InitCmd::new(0x60, &[0x71, 0x21, 0xA3], 0),
@@ -447,5 +448,9 @@ pub(super) static ST7121_INIT: &[InitCmd] = &[
         0,
     ),
     InitCmd::new(0x60, &[0x71, 0x21, 0x00], 0),
+    // Not in esp-bsp's table (its esp_lcd driver sends them itself): without
+    // sleep out and display on the panel stays dark behind a lit backlight.
+    InitCmd::new(0x11, &[], 120),
+    InitCmd::new(0x29, &[], 50),
     InitCmd::new(0x35, &[0x00], 0),
 ];
