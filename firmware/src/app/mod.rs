@@ -307,12 +307,15 @@ async fn app(
         set_pixels: dim::set,
         full: dim::FULL,
     };
-    ambient::start(
-        i2c.clone(),
-        backlight,
-        screen,
-        config.display.night_pixels_percent,
-    );
+    // Feature `ui-bench`: the pixels stay at full brightness in the dark
+    // too (the backlight still follows the room), so frame times do not
+    // depend on the room's light: dimmed, a repaint costs ~60 % more.
+    let night_pixels_percent = if cfg!(feature = "ui-bench") {
+        100
+    } else {
+        config.display.night_pixels_percent
+    };
+    ambient::start(i2c.clone(), backlight, screen, night_pixels_percent);
     watch_render_loop();
     #[cfg(feature = "task-stats")]
     crate::taskstats::start();
