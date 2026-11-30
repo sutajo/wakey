@@ -7,6 +7,7 @@
 use crate::color::Color;
 use crate::font::{INTER_30, INTER_40};
 use crate::icon::{IconKind, icon};
+use crate::pointer::{Gesture, Pointer};
 use crate::theme::{
     ACCENT, ACCENT_DARK, DANGER, SURFACE, SURFACE_PRESSED, TEXT, TEXT_DIM, TEXT_FAINT,
 };
@@ -225,4 +226,61 @@ where
         )
     })
     .with_spacing(12)
+}
+
+/// A horizontal slider, `width` × 72, from `minimum` to 100. Touching or
+/// dragging sets the value under the finger: `action` gets each new one.
+pub fn slider<S, A>(
+    value: u8,
+    minimum: u8,
+    width: u32,
+    action: A,
+) -> impl View<Color, S> + use<S, A>
+where
+    A: Fn(&mut S, u8),
+{
+    const KNOB: i32 = 64;
+    let span = width as i32 - KNOB;
+    // Lengths as Slint has them (fractional), rounded to pixels.
+    let at = move |v: u8| (span as f32 * f32::from(v) / 100.0).round() as i32;
+    let value_at = move |x: i32| -> u8 {
+        let t = ((x - KNOB / 2) as f32 / span as f32).clamp(0.0, 1.0);
+        ((t * 100.0).round() as u8).max(minimum)
+    };
+    Pointer::new(
+        move |s: &mut S, g: Gesture| {
+            if let Gesture::Down(p) | Gesture::Move(p) = g {
+                let v = value_at(p.x);
+                if v != value {
+                    action(s, v);
+                }
+            }
+        },
+        move |held| {
+            let knob = if held {
+                ACCENT_DARK.brighter(0.25)
+            } else {
+                ACCENT_DARK
+            };
+            let fill = (f32::from(KNOB as u8) / 2.0 + span as f32 * f32::from(value) / 100.0)
+                .round() as u32;
+            ZStack::new((
+                RoundedRectangle::new(6)
+                    .foreground_color(SURFACE)
+                    .frame_sized(width, 12)
+                    .offset(0, 30),
+                RoundedRectangle::new(6)
+                    .foreground_color(TEXT_DIM.darker(0.3))
+                    .frame_sized(fill, 12)
+                    .offset(0, 30),
+                Circle
+                    .foreground_color(knob)
+                    .frame_sized(KNOB as u32, KNOB as u32)
+                    .offset(at(value), 4),
+            ))
+            .with_alignment(Alignment::TopLeading)
+            .frame_sized(width, 72)
+            .with_alignment(Alignment::TopLeading)
+        },
+    )
 }

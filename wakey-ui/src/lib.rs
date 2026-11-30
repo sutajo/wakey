@@ -14,6 +14,7 @@ pub mod damage;
 pub mod font;
 pub mod icon;
 pub mod picture;
+pub mod pointer;
 pub mod raster;
 pub mod recorder;
 pub mod scene;

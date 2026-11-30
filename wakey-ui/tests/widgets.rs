@@ -164,3 +164,48 @@ fn look_and_touch() {
     draw(scene.list(), &region, &mut fb);
     save("widgets-after", &fb);
 }
+
+#[derive(Clone, Debug, PartialEq)]
+struct Volume {
+    value: u8,
+    changes: usize,
+}
+
+fn volume(s: &Volume) -> impl View<Color, Volume> + use<> {
+    wakey_ui::widgets::slider(s.value, 1, 516, |v: &mut Volume, x| {
+        v.value = x;
+        v.changes += 1;
+    })
+    .offset(40, 100)
+}
+
+#[test]
+fn slider_follows_the_finger() {
+    let mut scene = Scene::new(
+        Volume {
+            value: 50,
+            changes: 0,
+        },
+        volume,
+    );
+    let mut fb = vec![0u16; W * H];
+    let mut region = Region::default();
+    scene.record(Duration::ZERO, &mut region);
+    // span = 516 − 64 = 452; value v sits at x 32 + 452·v/100 (+40).
+    scene.touch(Phase::Started, 40 + 32 + 113, 136);
+    assert_eq!(scene.state().value, 25);
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(16), &mut region);
+    draw(scene.list(), &region, &mut fb);
+    save("slider-held", &fb);
+    // Dragged far past either end: clamped, and never below the minimum.
+    scene.touch(Phase::Moved, 2000, 300);
+    assert_eq!(scene.state().value, 100);
+    scene.touch(Phase::Moved, -500, 136);
+    assert_eq!(scene.state().value, 1);
+    scene.touch(Phase::Ended, -500, 136);
+    let changes = scene.state().changes;
+    // After the release, touches elsewhere do nothing.
+    scene.touch(Phase::Moved, 300, 136);
+    assert_eq!(scene.state().changes, changes);
+}
