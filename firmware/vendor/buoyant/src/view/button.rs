@@ -115,6 +115,8 @@ pub struct Button<ViewFn, Inner, Action> {
     _inner_marker: PhantomData<Inner>,
     view: ViewFn,
     action: Action,
+    // wakey patch: act when touched, not when released.
+    on_press: bool,
 }
 
 impl<ViewFn, Inner: ViewMarker, Action> Button<ViewFn, Inner, Action> {
@@ -127,7 +129,18 @@ impl<ViewFn, Inner: ViewMarker, Action> Button<ViewFn, Inner, Action> {
             view,
             action,
             _inner_marker: PhantomData,
+            on_press: false,
         }
+    }
+
+    /// wakey patch: acts when a touch starts on the button, not when it is
+    /// released (for buttons that change the page: the change starts at
+    /// once). It shows pressed while held, as any button; the release does
+    /// nothing.
+    #[must_use]
+    pub fn acting_on_press(mut self) -> Self {
+        self.on_press = true;
+        self
     }
 }
 
@@ -266,6 +279,10 @@ where
             Phase::Started => {
                 if render_tree.content_shape().contains(point) {
                     state.0.touch = ButtonTouchState::CaptivePressed(touch.id);
+                    // wakey patch: a button acting on press acts now.
+                    if self.on_press {
+                        (self.action)(captures);
+                    }
                     // TODO: I think we could maybe just recompute the tiny button render
                     // tree here and avoid recomputing the view.
                     // May require an internal animation render node?
@@ -278,7 +295,8 @@ where
                     state.0.touch = ButtonTouchState::AtRest;
                     context.request_view_rebuild();
                     let content_shape = render_tree.content_shape();
-                    if content_shape.contains(point) {
+                    // wakey patch: a button acting on press acted already.
+                    if content_shape.contains(point) && !self.on_press {
                         (self.action)(captures);
                         return TouchResult::Focused(Inner::FocusTree::default_first());
                     }
