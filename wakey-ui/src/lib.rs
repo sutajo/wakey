@@ -16,6 +16,7 @@ pub mod icon;
 pub mod raster;
 pub mod recorder;
 pub mod spike;
+pub mod theme;
 
 pub use color::Color;
 pub use recorder::{DisplayList, Recorder, Rect};
