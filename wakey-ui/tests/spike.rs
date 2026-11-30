@@ -165,3 +165,88 @@ fn fill_and_border_are_one_operation() {
     draw(scene.list(), &region, &mut fb);
     save("spike-card", &fb);
 }
+
+/// A picture is copied 1:1; replacing it repaints its area.
+#[test]
+fn pictures() {
+    use buoyant::view::prelude::*;
+    use wakey_ui::Color;
+    use wakey_ui::picture::{self, Picture, PictureId};
+    #[derive(Clone, PartialEq)]
+    struct S {
+        cover: PictureId,
+        alpha: u8,
+    }
+    fn view(s: &S) -> impl View<Color, S> + use<> {
+        picture::view(s.cover).opacity(s.alpha).offset(100, 50)
+    }
+    let pixels: Box<[u16]> = (0..88 * 88).map(|i| (i * 7) as u16).collect();
+    let first = picture::insert(Picture::rgb565(88, 88, pixels.clone()));
+    let mut scene = Scene::new(
+        S {
+            cover: first,
+            alpha: 255,
+        },
+        view,
+    );
+    let mut fb = vec![0u16; W * H];
+    let mut region = Region::default();
+    scene.record(Duration::ZERO, &mut region);
+    draw(scene.list(), &region, &mut fb);
+    for row in 0..88 {
+        assert_eq!(
+            &fb[(50 + row) * W + 100..][..88],
+            &pixels[row * 88..][..88],
+            "row {row}"
+        );
+    }
+
+    // A new picture: its area, and nothing else, is repainted.
+    let second = picture::insert(Picture::rgb565(88, 88, vec![0xF800; 88 * 88].into()));
+    picture::remove(first);
+    scene.state_mut().cover = second;
+    let mut region = Region::default();
+    scene.record(Duration::from_millis(16), &mut region);
+    region.clear();
+    scene.state_mut().alpha = 128;
+    scene.record(Duration::from_millis(32), &mut region);
+    assert_eq!(region.bounding_box(), wakey_ui::Rect::new(100, 50, 88, 88));
+    draw(scene.list(), &region, &mut fb);
+    // Half red over the sky: red about half, not the sky's.
+    let p = fb[60 * W + 110];
+    assert!((12..=20).contains(&(p >> 11)), "{p:#06x}");
+    assert!(picture::get(first.raw()).is_none());
+}
+
+/// Four radii: one operation, drawn as Slint draws such a rectangle.
+#[test]
+fn per_corner_radii() {
+    use buoyant::view::prelude::*;
+    use wakey_ui::custom::corners;
+    use wakey_ui::recorder::Kind;
+    use wakey_ui::{Color, theme};
+    fn view(_: &()) -> impl View<Color, ()> + use<> {
+        corners(16, 0, 0, 16)
+            .foreground_color(theme::ACCENT_DARK)
+            .frame_sized(300, 159)
+    }
+    let mut scene = Scene::new((), view);
+    let mut fb = vec![0u16; W * H];
+    let mut region = Region::default();
+    scene.record(Duration::ZERO, &mut region);
+    let ops = &scene.list().ops;
+    assert_eq!(ops.len(), 1);
+    assert!(matches!(
+        ops[0].kind,
+        Kind::Rect {
+            radii: [16, 0, 0, 16],
+            ..
+        }
+    ));
+    draw(scene.list(), &region, &mut fb);
+    // Square top right corner, rounded top left.
+    let fill = theme::ACCENT_DARK.rgb565();
+    assert_eq!(fb[299], fill);
+    assert_ne!(fb[0], fill);
+    save("spike-corners", &fb);
+}

@@ -13,6 +13,7 @@ pub mod custom;
 pub mod damage;
 pub mod font;
 pub mod icon;
+pub mod picture;
 pub mod raster;
 pub mod recorder;
 pub mod spike;

@@ -17,6 +17,11 @@ use embedded_touch::Touch;
 
 /// Ids of icons ([`crate::icon`]).
 pub const ICON: u32 = 0x1000_0000;
+/// Ids of pictures ([`crate::picture`]).
+pub const PICTURE: u32 = 0x2000_0000;
+/// Ids of rectangles with four radii ([`corners`]): the radii are in the
+/// id, 7 bits each (top left, top right, bottom right, bottom left).
+pub const CORNERS: u32 = 0x3000_0000;
 /// The index part of an id.
 pub const INDEX: u32 = 0x0FFF_FFFF;
 
@@ -24,14 +29,41 @@ pub const INDEX: u32 = 0x0FFF_FFFF;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Custom {
     id: u32,
-    width: u32,
-    height: u32,
+    /// `None`: whatever it is offered, as a shape.
+    size: Option<(u32, u32)>,
 }
 
 impl Custom {
+    /// `width × height`, whatever it is offered.
     pub const fn new(id: u32, width: u32, height: u32) -> Self {
-        Self { id, width, height }
+        Self {
+            id,
+            size: Some((width, height)),
+        }
     }
+
+    /// As large as it is offered (like buoyant's shapes).
+    pub const fn flexible(id: u32) -> Self {
+        Self { id, size: None }
+    }
+}
+
+/// A rectangle filled with the foreground colour, as large as offered,
+/// with its own radius per corner (Slint's `border-top-left-radius` …),
+/// each up to 127 px; buoyant's shapes have one radius.
+pub fn corners(top_left: u8, top_right: u8, bottom_right: u8, bottom_left: u8) -> Custom {
+    let r = |v: u8| u32::from(v.min(127));
+    Custom::flexible(
+        CORNERS | r(top_left) << 21 | r(top_right) << 14 | r(bottom_right) << 7 | r(bottom_left),
+    )
+}
+
+/// The radii a [`CORNERS`] id carries.
+pub fn corner_radii(id: u32) -> Option<[i32; 4]> {
+    (id & !INDEX == CORNERS).then(|| {
+        let r = |shift: u32| ((id >> shift) & 0x7F) as i32;
+        [r(21), r(14), r(7), r(0)]
+    })
 }
 
 /// Its render node: the id where it was laid out.
@@ -60,12 +92,15 @@ impl<Captures: ?Sized> ViewLayout<Captures> for Custom {
 
     fn layout(
         &self,
-        _offer: &ProposedDimensions,
+        offer: &ProposedDimensions,
         _env: &impl LayoutEnvironment,
         _captures: &mut Captures,
         _state: &mut Self::State,
     ) -> ResolvedLayout<Self::Sublayout> {
-        let size: Dimensions = Size::new(self.width, self.height).into();
+        let size: Dimensions = match self.size {
+            Some((w, h)) => Size::new(w, h).into(),
+            None => offer.resolve_most_flexible(Size::zero(), Size::new(1, 1)),
+        };
         ResolvedLayout {
             sublayouts: size,
             resolved_size: size,

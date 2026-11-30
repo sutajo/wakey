@@ -12,11 +12,12 @@
 
 use crate::color::Color;
 use crate::font::FONTS;
+use crate::picture::{Picture, Pixels};
 use crate::recorder::{DisplayList, Kind, Op, Rect};
 
-const R_MASK: u16 = 0b11111_000000_00000;
-const G_MASK: u16 = 0b00000_111111_00000;
-const B_MASK: u16 = 0b00000_000000_11111;
+const R_MASK: u16 = 0xF800;
+const G_MASK: u16 = 0x07E0;
+const B_MASK: u16 = 0x001F;
 
 /// A colour with its channels multiplied by its alpha.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -417,6 +418,10 @@ fn draw_op(list: &DisplayList, op: &Op, y: i32, lo: i32, hi: i32, x0: i32, px: &
             }
         }
         Kind::Custom { id } => {
+            if let Some(pic) = crate::picture::get(id) {
+                picture_span(px, x0, y, lo, hi, s, &pic, op.color.a);
+                return;
+            }
             // An icon: its coverage tinted, as a glyph (the shape is its
             // box, the map's size).
             let Some((map, side)) = crate::icon::coverage(id) else {
@@ -436,6 +441,52 @@ fn draw_op(list: &DisplayList, op: &Op, y: i32, lo: i32, hi: i32, x0: i32, px: &
                 &row[(a - s.x) as usize..(b - s.x) as usize],
                 op.color,
             );
+        }
+    }
+}
+
+/// The part of picture `pic` (at `s`'s top left, 1:1) on line `y` within
+/// `lo..hi`, at opacity `alpha`.
+fn picture_span(
+    px: &mut [u16],
+    x0: i32,
+    y: i32,
+    lo: i32,
+    hi: i32,
+    s: &Rect,
+    pic: &Picture,
+    alpha: u8,
+) {
+    let (w, h) = (i32::from(pic.width), i32::from(pic.height));
+    let row_i = y - s.y;
+    if row_i < 0 || row_i >= h {
+        return;
+    }
+    let (a, b) = (lo.max(s.x), hi.min(s.x + w));
+    if a >= b {
+        return;
+    }
+    let dst = &mut px[(a - x0) as usize..(b - x0) as usize];
+    let from = (row_i * w + a - s.x) as usize;
+    let to = from + dst.len();
+    match &pic.pixels {
+        Pixels::Rgb565(src) if alpha == 255 => dst.copy_from_slice(&src[from..to]),
+        Pixels::Rgb565(src) => {
+            for (p, &c) in dst.iter_mut().zip(&src[from..to]) {
+                let (r, g, b) = ((c >> 11) as u8, (c >> 5 & 0x3F) as u8, (c & 0x1F) as u8);
+                let color = Color::rgba(r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2, alpha);
+                blend(p, Pm::of(color));
+            }
+        }
+        Pixels::Rgba8Premultiplied(src) => {
+            for (p, &[r, g, b, a]) in dst.iter_mut().zip(&src[from..to]) {
+                let c = Pm { r, g, b, a }.scaled(u32::from(alpha));
+                if c.a == 255 {
+                    *p = from_rgb(c.r, c.g, c.b);
+                } else if c.a > 0 {
+                    blend(p, c);
+                }
+            }
         }
     }
 }

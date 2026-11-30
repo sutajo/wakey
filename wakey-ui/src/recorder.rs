@@ -512,6 +512,17 @@ impl RenderTarget for Recorder<'_> {
         let rect = Rect::from(&bounds.applying(&transform));
         let color = self.color(brush).unwrap_or(Color::WHITE);
         let clipped = rect.intersect(&self.clip());
+        if let Some(radii) = crate::custom::corner_radii(id) {
+            // As a rectangle: drawn as Slint draws one with these radii.
+            let half = |v: i32| v.min(rect.w / 2).min(rect.h / 2);
+            let kind = Kind::Rect {
+                radii: radii.map(half),
+                border: 0,
+                border_color: Color::TRANSPARENT,
+            };
+            self.push(kind, rect, clipped, color);
+            return;
+        }
         self.push(Kind::Custom { id }, rect, clipped, color);
     }
 
