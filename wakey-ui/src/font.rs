@@ -54,7 +54,12 @@ impl PrerenderedFont {
 
     /// Width of `text` on one line, pixels.
     pub fn width(&self, text: &str) -> u32 {
-        text.chars().map(|c| self.advance(c)).sum()
+        text.chars().map(|c| self.advance_of(c)).sum()
+    }
+
+    /// `ch`'s advance (0 if the font has no glyph for it).
+    pub fn advance_of(&self, ch: char) -> u32 {
+        self.glyph(ch).map_or(0, |g| g.advance)
     }
 }
 

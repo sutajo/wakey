@@ -201,10 +201,19 @@ const ICONS: &[(&str, &str, bool)] = &[
     ),
 ];
 
-/// The (size px, stroke weight × 10) each icon is pre-rendered at. Every
-/// icon at every pair: the views ask for one by kind, size and weight.
-/// Pages add the sizes they draw icons at.
-const ICON_SIZES: &[(u32, u32)] = &[(40, 32)];
+/// The icons pre-rendered: (kind, or "*" for all; size px; stroke weight
+/// × 10). The views ask for one by kind, size and weight; these are the
+/// combinations `firmware/ui` draws.
+const ICON_RENDERS: &[(&str, u32, u32)] = &[
+    ("*", 30, 32),
+    ("*", 32, 32),
+    ("*", 36, 32),
+    ("*", 40, 32),
+    ("*", 44, 32),
+    ("*", 56, 32),
+    // The sound list's tick.
+    ("Check", 64, 45),
+];
 
 /// An icon's coverage, `size × size`: the viewbox fitted into the size less
 /// the stroke weight, half a weight in from the edges, stroked with butt
@@ -245,8 +254,8 @@ fn icon_mask(path: &str, filled: bool, size: u32, weight: f32) -> Vec<u8> {
 fn icons(out: &Path) {
     let mut coverage = Vec::new();
     let mut table = String::new();
-    for &(size, weight_x10) in ICON_SIZES {
-        for &(kind, path, filled) in ICONS {
+    for &(only, size, weight_x10) in ICON_RENDERS {
+        for &(kind, path, filled) in ICONS.iter().filter(|(k, _, _)| only == "*" || *k == only) {
             let offset = coverage.len();
             coverage.extend(icon_mask(path, filled, size, weight_x10 as f32 / 10.0));
             writeln!(

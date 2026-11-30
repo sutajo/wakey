@@ -1,0 +1,228 @@
+//! The controls the pages are built from, as `firmware/ui/wakey/theme.slint`
+//! had them: sizes, colours, pressed looks and animations.
+//!
+//! Each is a buoyant view over the page's state `S`; what a control does
+//! is a closure on `&mut S` (the page pushes an action there for the app).
+
+use crate::color::Color;
+use crate::font::{INTER_30, INTER_40};
+use crate::icon::{IconKind, icon};
+use crate::theme::{
+    ACCENT, ACCENT_DARK, DANGER, SURFACE, SURFACE_PRESSED, TEXT, TEXT_DIM, TEXT_FAINT,
+};
+use buoyant::if_view;
+use buoyant::view::prelude::*;
+use core::time::Duration;
+
+/// What a [`button`] is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    Normal,
+    /// Amber: the page's main action.
+    Primary,
+    /// Text only.
+    Ghost,
+    /// Red: deletes.
+    Danger,
+}
+
+/// A text button, 88 px high and as wide as it is offered, with an optional
+/// icon left of the text. Disabled: still a button (grey, its text faint),
+/// not bare text, and touches do nothing. With `on_press` it acts when
+/// touched, not when released (buttons that change the page).
+pub fn button<S, A>(
+    text: String,
+    kind: ButtonKind,
+    enabled: bool,
+    icon_kind: Option<IconKind>,
+    on_press: bool,
+    action: A,
+) -> impl View<Color, S> + use<S, A>
+where
+    A: Fn(&mut S),
+{
+    let b = Button::new(
+        move |s: &mut S| {
+            if enabled {
+                action(s);
+            }
+        },
+        move |state| {
+            let pressed = state.is_pressed() && enabled;
+            let background = match kind {
+                ButtonKind::Ghost if pressed => SURFACE,
+                ButtonKind::Ghost => Color::TRANSPARENT,
+                _ if !enabled => SURFACE,
+                _ if pressed => SURFACE_PRESSED,
+                ButtonKind::Primary => ACCENT_DARK,
+                ButtonKind::Danger => DANGER,
+                ButtonKind::Normal => SURFACE,
+            };
+            let fg = if !enabled {
+                TEXT_FAINT
+            } else if kind == ButtonKind::Ghost {
+                TEXT_DIM
+            } else {
+                TEXT
+            };
+            ZStack::new((
+                RoundedRectangle::new(44).foreground_color(background),
+                HStack::new((
+                    icon_kind.map(|k| icon(k, 36).foreground_color(fg)),
+                    Text::new(text.clone(), &INTER_40).foreground_color(fg),
+                ))
+                .with_spacing(16),
+            ))
+            .frame()
+            .with_height(88)
+        },
+    );
+    if on_press { b.acting_on_press() } else { b }
+}
+
+/// "‹ Clock": back to the previous page, top left; as wide as offered.
+/// Acts when touched (it always changes the page).
+pub fn back_button<S, A>(text: String, action: A) -> impl View<Color, S> + use<S, A>
+where
+    A: Fn(&mut S),
+{
+    Button::new(action, move |state| {
+        let background = if state.is_pressed() {
+            SURFACE
+        } else {
+            Color::TRANSPARENT
+        };
+        ZStack::new((
+            RoundedRectangle::new(44).foreground_color(background),
+            HStack::new((
+                icon(IconKind::Back, 40).foreground_color(TEXT_DIM),
+                Text::new(text.clone(), &INTER_40).foreground_color(TEXT_DIM),
+            ))
+            .with_spacing(8)
+            .padding(Edges::Leading, 16)
+            .flex_frame()
+            .with_infinite_max_width()
+            .with_horizontal_alignment(HorizontalAlignment::Leading),
+        ))
+        .frame()
+        .with_height(88)
+    })
+    .acting_on_press()
+}
+
+/// A round weekday chip, 76 px; its colour follows `on` over 120 ms. The
+/// owner flips `on` in `action`.
+pub fn chip<S, A>(text: String, on: bool, action: A) -> impl View<Color, S> + use<S, A>
+where
+    A: Fn(&mut S),
+{
+    Button::new(action, move |state| {
+        let pressed = state.is_pressed();
+        let background = if pressed {
+            SURFACE_PRESSED
+        } else if on {
+            ACCENT_DARK
+        } else {
+            SURFACE
+        };
+        ZStack::new((
+            Circle
+                .foreground_color(background)
+                .animated(Animation::linear(Duration::from_millis(120)), (on, pressed)),
+            Text::new(text.clone(), &INTER_30).foreground_color(if on { TEXT } else { TEXT_DIM }),
+        ))
+        .frame_sized(76, 76)
+    })
+}
+
+/// An on/off switch, 128 × 72. `animated`: the knob slides and the colours
+/// change over 200 ms (off: at once, for a view reused for several rows).
+/// `touchable` off: touches pass to the owner (the alarm list).
+pub fn switch<S, A>(
+    on: bool,
+    animated: bool,
+    touchable: bool,
+    action: A,
+) -> impl View<Color, S> + use<S, A>
+where
+    A: Fn(&mut S),
+{
+    let ms = if animated { 200 } else { 0 };
+    let track = move || {
+        ZStack::new((
+            Capsule
+                .foreground_color(if on { ACCENT_DARK } else { SURFACE })
+                .animated(Animation::linear(Duration::from_millis(ms)), on),
+            Circle
+                .foreground_color(if on { ACCENT } else { TEXT_DIM })
+                .frame_sized(56, 56)
+                .offset(if on { 64 } else { 8 }, 8)
+                .animated(Animation::ease_in_out(Duration::from_millis(ms)), on),
+        ))
+        .with_alignment(Alignment::TopLeading)
+        .frame_sized(128, 72)
+    };
+    if_view!((touchable) {
+        Button::new(action, move |_| track())
+    } else {
+        track()
+    })
+}
+
+/// Volume as five rising bars (`level` 0–5), 55 × 28.
+pub fn volume_bars<S>(level: u8) -> impl View<Color, S> + use<S> {
+    let bar = move |i: u8| {
+        RoundedRectangle::new(2)
+            .foreground_color(if i < level { TEXT } else { TEXT_FAINT })
+            .frame_sized(7, 8 + 5 * u32::from(i))
+    };
+    HStack::new((bar(0), bar(1), bar(2), bar(3), bar(4)))
+        .with_spacing(5)
+        .with_alignment(VerticalAlignment::Bottom)
+        .frame_sized(55, 28)
+        .with_alignment(Alignment::BottomLeading)
+}
+
+/// The indices [`pills`] goes through (it shows at most this many).
+static PILL_INDICES: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+
+/// A row of pills (104 × 88 each, 12 px apart), one `selected`; `action`
+/// gets the index of the one touched. As high as a button: smaller targets
+/// get missed.
+pub fn pills<S, A>(
+    items: Vec<String>,
+    selected: usize,
+    action: A,
+) -> impl View<Color, S> + use<S, A>
+where
+    A: Fn(&mut S, usize) + Clone,
+{
+    let n = items.len().min(PILL_INDICES.len());
+    ForEach::<8>::new_horizontal(&PILL_INDICES[..n], move |&i: &usize| {
+        let action = action.clone();
+        let label = items[i].clone();
+        let chosen = i == selected;
+        Button::new(
+            move |s: &mut S| action(s, i),
+            move |state| {
+                let background = if state.is_pressed() {
+                    SURFACE_PRESSED
+                } else if chosen {
+                    ACCENT_DARK
+                } else {
+                    SURFACE
+                };
+                ZStack::new((
+                    RoundedRectangle::new(44).foreground_color(background),
+                    Text::new(label.clone(), &INTER_30).foreground_color(if chosen {
+                        TEXT
+                    } else {
+                        TEXT_DIM
+                    }),
+                ))
+                .frame_sized(104, 88)
+            },
+        )
+    })
+    .with_spacing(12)
+}

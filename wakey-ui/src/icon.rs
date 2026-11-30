@@ -43,14 +43,14 @@ pub const WEIGHT: u16 = 32;
 /// `kind` at `size` px with lines `weight_x10` / 10 px wide, as a view: a
 /// `size × size` box, drawn in the foreground colour. Draws nothing, and
 /// says so in debug builds, if that size and weight were not pre-rendered
-/// (`ICON_SIZES` in `build.rs`).
+/// (`ICON_RENDERS` in `build.rs`).
 pub fn icon_weighted(kind: IconKind, size: u16, weight_x10: u16) -> Custom {
     let index = ICON_MAPS
         .iter()
         .position(|m| m.kind == kind && m.size == size && m.weight_x10 == weight_x10);
     debug_assert!(
         index.is_some(),
-        "icon {kind:?} at {size} px, weight {weight_x10}: add it to ICON_SIZES"
+        "icon {kind:?} at {size} px, weight {weight_x10}: add it to ICON_RENDERS"
     );
     Custom::new(
         index.map_or(u32::MAX, |i| ICON | i as u32),

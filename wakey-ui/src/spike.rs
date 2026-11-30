@@ -1,20 +1,11 @@
 //! Step 0 of the migration (go/no-go): a clock-like page and a keyboard-
-//! sized page, and a [`Scene`] that rebuilds, records and diffs them, to
-//! measure buoyant with this crate's renderer on the device.
+//! sized page, and the sky's line fill, to measure buoyant with this
+//! crate's renderer on the device ([`Scene`] records and diffs them).
 
 use crate::color::Color;
-use crate::damage::{self, Region};
 use crate::font::{INTER_40, INTER_280};
-use crate::recorder::{DisplayList, Recorder, Rect};
-use buoyant::app::{App, Tracked};
-use buoyant::focus::DefaultFocus;
-use buoyant::primitives::Size;
-use buoyant::render::AnimatedJoin;
+pub use crate::scene::{HEIGHT, Scene, WIDTH};
 use buoyant::view::prelude::*;
-use core::time::Duration;
-
-pub const WIDTH: u32 = 1280;
-pub const HEIGHT: u32 = 720;
 
 const TEXT: Color = Color::hex(0xF2F2F7);
 const TEXT_DIM: Color = Color::hex(0xA0A4AE);
@@ -141,82 +132,5 @@ pub fn sky_line(y: i32, x0: i32, px: &mut [u16]) {
     }
     for (k, p) in px.iter_mut().enumerate() {
         *p = pattern[k & 3];
-    }
-}
-
-/// A page on buoyant, recorded frame by frame.
-pub struct Scene<S, V: ViewLayout<S>, F> {
-    app: App<V, S, F>,
-    lists: [DisplayList; 2],
-    /// Index of the last recorded frame in `lists`.
-    current: usize,
-    /// The previous frame's damage: with two frame buffers, the buffer
-    /// drawn now last saw the screen two frames ago.
-    previous: Region,
-    animating: bool,
-    first: bool,
-}
-
-impl<S, V, F> Scene<S, V, F>
-where
-    S: 'static,
-    V: View<Color, S>,
-    V::FocusTree: DefaultFocus,
-    V::Renderables: AnimatedJoin,
-    F: Fn(&S) -> V,
-{
-    pub fn new(state: S, view: F) -> Self {
-        Self {
-            app: App::new(state, Size::new(WIDTH, HEIGHT), view),
-            lists: [DisplayList::default(), DisplayList::default()],
-            current: 0,
-            previous: Region::default(),
-            animating: false,
-            first: true,
-        }
-    }
-
-    /// The state; changing it through the returned value rebuilds the view.
-    pub fn state_mut(&mut self) -> Tracked<'_, S> {
-        self.app.state_mut()
-    }
-
-    /// Lays the view out again (what a state change costs before drawing).
-    pub fn rebuild(&mut self) {
-        self.app.force_rebuild();
-    }
-
-    /// Whether the next frame may differ from the last one.
-    pub fn needs_frame(&mut self) -> bool {
-        self.first || self.animating || self.app.should_redraw()
-    }
-
-    /// Records the frame at `time` into the next display list and adds to
-    /// `region` what to repaint: what changed since the last frame, and
-    /// what changed in the frame before (two buffers).
-    pub fn record(&mut self, time: Duration, region: &mut Region) {
-        self.app.set_time(time);
-        let next = 1 - self.current;
-        self.lists[next].clear();
-        let mut recorder = Recorder::new(&mut self.lists[next], Size::new(WIDTH, HEIGHT));
-        self.app.render_animated(&mut recorder, &TEXT);
-        self.animating = recorder.animating();
-
-        let mut changed = Region::default();
-        if self.first {
-            changed.add(Rect::new(0, 0, WIDTH as i32, HEIGHT as i32));
-            self.first = false;
-        } else {
-            damage::diff(&self.lists[self.current], &self.lists[next], &mut changed);
-        }
-        region.add_region(&changed);
-        region.add_region(&self.previous);
-        self.previous = changed;
-        self.current = next;
-    }
-
-    /// The last recorded frame.
-    pub fn list(&self) -> &DisplayList {
-        &self.lists[self.current]
     }
 }
