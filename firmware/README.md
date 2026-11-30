@@ -103,7 +103,7 @@ src/
 ├─ photos.rs           photos in images/ on the card, converted for the clock face (thread)
 ├─ psram.rs            cache-line aligned PSRAM buffers for DMA
 ├─ taskstats.rs        CPU time per task (feature task-stats)
-└─ bin/                wakey, ui_bench
+└─ bin/                wakey, ui_bench, buoyant_spike (the buoyant migration's step 0)
 ui/                    wakey.slint (window) + wakey/ (pages, theme, wheel, lang), ui_bench.slint, fonts (Inter, OFL)
 vendor/                patched Slint, esp-idf-svc, zune-jpeg and ESP-IDF's esp_lcd (see vendor/README.md)
 c6/                    the C6's images and their sources (see c6/README.md)

@@ -1,0 +1,28 @@
+[package]
+name = "wakey-ui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "The Tab5 alarm clock's screen on buoyant: views, and the renderer that draws them line by line"
+
+# Own workspace: `cargo test` here runs on the host with the default
+# toolchain; the firmware and tools/ui-preview use this crate as a path
+# dependency.
+[workspace]
+
+[dependencies]
+# Layout, state, animation and touch; drawing is this crate's (`Recorder`,
+# `raster`). Vendored with patches: firmware/vendor/README.md.
+buoyant = { path = "../firmware/vendor/buoyant", default-features = false }
+
+[build-dependencies]
+# Pre-renders the font's glyphs at the sizes in use (`build.rs`).
+fontdue = "0.9"
+
+[dev-dependencies]
+png = "0.17"
+
+[lints.rust]
+unsafe_code = "forbid"

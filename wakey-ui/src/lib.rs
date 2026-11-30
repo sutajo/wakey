@@ -1,0 +1,19 @@
+//! The Tab5 alarm clock's screen on buoyant.
+//!
+//! buoyant lays the views out, animates them and routes touches; this crate
+//! draws. A frame is recorded ([`recorder::Recorder`], buoyant's render
+//! target) into a [`recorder::DisplayList`]; comparing it with the previous
+//! frame's gives the changed areas ([`damage`]); [`raster`] draws those
+//! line by line into RGB565, the way the firmware hands lines to the PPA.
+//!
+//! No ESP dependencies: tested on the host, used by the firmware.
+
+pub mod color;
+pub mod damage;
+pub mod font;
+pub mod raster;
+pub mod recorder;
+pub mod spike;
+
+pub use color::Color;
+pub use recorder::{DisplayList, Recorder, Rect};

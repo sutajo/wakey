@@ -34,6 +34,9 @@ missing_const_for_thread_local = "allow"
 # resampling, TIDAL's protocol, AirDrop's frames, texts, sky, scroll
 # physics; the list is in its lib.rs), tested on the host.
 wakey-core = { path = "../wakey-core" }
+# The screen on buoyant (replacing Slint, `feat/buoyant-ui`): views and
+# their line renderer; for now only `src/bin/buoyant_spike.rs` uses it.
+wakey-ui = { path = "../wakey-ui" }
 esp-idf-svc = { version = "0.53", features = ["std", "binstart", "alloc", "embassy-time-driver", "embassy-sync", "critical-section"] }
 # Used through `esp_idf_svc::sys`; named here because `build.rs` and the
 # `[package.metadata.esp-idf-sys]` sections below need a direct dependency.
