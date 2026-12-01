@@ -4,6 +4,7 @@
 
 pub mod alarm;
 pub mod alarm_list;
+pub mod bench;
 pub mod clock;
 pub mod config_error;
 pub mod name;

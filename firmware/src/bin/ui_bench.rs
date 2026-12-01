@@ -1,26 +1,33 @@
-//! UI bench (`ui/ui_bench.slint`): clock digits, a continuous animation
+//! UI bench (`wakey_ui::pages::bench`): a clock, a continuous animation
 //! and a 300-row list scrolled by touch (drag, fling, overscroll). The list
 //! is composed by the list layer (rows pre-rendered into a ring, scrolled
-//! by 2D-DMA), everything else by Slint. Frame statistics are logged once
-//! per second and shown on screen. Target: 66 fps while scrolling.
+//! by 2D-DMA), everything else by the page. Frame statistics are logged once
+//! per second and shown on screen. Target: the panel's rate while
+//! scrolling.
 //!
 //! `cargo run --release --bin ui_bench`
 
+use core::time::Duration;
 use embassy_time::Instant;
-use slint::{Color, SharedString, Timer, TimerMode};
+use std::rc::Rc;
 use wakey::board::Board;
-use wakey::display::ppa::PpaRotator;
+use wakey::display::ppa::{PpaRotator, Target};
+use wakey::ui::buoyant::{BuoyantScreen, OffscreenScene, SceneState};
+use wakey::ui::input::{self, TouchEvent};
 use wakey::ui::list_layer::{Layout, ListLayer, ListSource, SwipeEnd, SwipePart};
-use wakey::ui::{input, platform, render_loop, rgb565, stats};
-
-include!(concat!(env!("OUT_DIR"), "/ui_bench.rs"));
+use wakey::ui::screen::{Offscreen, Rendered, Screen};
+use wakey::ui::{render_loop, stats};
+use wakey_ui::Color;
+use wakey_ui::buoyant::focus::DefaultFocus;
+use wakey_ui::buoyant::render::AnimatedJoin;
+use wakey_ui::buoyant::view::View;
+use wakey_ui::pages::bench::{self, BenchState, TrackState};
 
 const ROWS: usize = 300;
-const ROW_H: usize = 96;
 
 /// The bench's rows: generated text and colours, never changing.
 struct Tracks {
-    row: TrackRow,
+    scene: Rc<dyn SceneState<TrackState>>,
 }
 
 impl ListSource for Tracks {
@@ -41,18 +48,16 @@ impl ListSource for Tracks {
             "Sigur Rós",
             "Mötley Crüe",
         ];
-        self.row.set_index(i as i32);
-        self.row.set_track_title(SharedString::from(format!(
-            "Track {:03} – Morgenstund",
-            i + 1
-        )));
-        self.row
-            .set_artist(SharedString::from(ARTISTS[i % ARTISTS.len()]));
-        self.row.set_tint(Color::from_rgb_u8(
-            (i * 37 % 256) as u8,
-            (i * 91 % 256) as u8,
-            (i * 53 % 256) as u8,
-        ));
+        self.scene.update(&|t: &mut TrackState| {
+            t.index = i;
+            t.title = format!("Track {:03} – Morgenstund", i + 1);
+            t.artist = ARTISTS[i % ARTISTS.len()].into();
+            t.tint = Color::rgb(
+                (i * 37 % 256) as u8,
+                (i * 91 % 256) as u8,
+                (i * 53 % 256) as u8,
+            );
+        });
     }
     fn offset(&self) -> f32 {
         0.0
@@ -61,6 +66,76 @@ impl ListSource for Tracks {
     fn layer_started(&mut self) {}
     fn scroll_ended(&mut self, _: f32) {}
     fn swipe_ended(&mut self, _: usize, _: SwipeEnd) {}
+}
+
+/// The page, its dot moved every frame and its clock and statistics every
+/// second.
+struct Bench<V: View<Color, BenchState>, F> {
+    page: BuoyantScreen<BenchState, V, F>,
+    start: Instant,
+    second: Option<u64>,
+    variant: wakey::display::PanelVariant,
+}
+
+impl<V, F> Screen for Bench<V, F>
+where
+    V: View<Color, BenchState>,
+    V::FocusTree: DefaultFocus,
+    V::Renderables: AnimatedJoin,
+    F: Fn(&BenchState) -> V,
+{
+    fn pointer(&mut self, ev: &TouchEvent) {
+        self.page.pointer(ev);
+    }
+
+    fn cancel(&mut self) {
+        self.page.cancel();
+    }
+
+    fn update(&mut self) {
+        let t = self.start.elapsed().as_millis() as f32 / 1000.0;
+        // To and fro every 3 s, across the left half.
+        let swing = (t / 3.0 * core::f32::consts::TAU).sin();
+        let dot_x = (640 - 48) / 2 + ((640.0 / 2.0 - 60.0) * swing).round() as i32;
+        let s = Instant::now().as_secs();
+        let second = (self.second != Some(s)).then(|| {
+            self.second = Some(s);
+            let (fps, render_ms) = stats::last();
+            (
+                format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60),
+                format!("{fps:.1} fps · render {render_ms:.1} ms · {:?}", self.variant),
+            )
+        });
+        let mut state = self.page.state_mut();
+        state.dot_x = dot_x;
+        if let Some((time, stats)) = second {
+            state.time = time;
+            state.stats = stats;
+        }
+    }
+
+    fn animating(&self) -> bool {
+        // The dot never rests.
+        true
+    }
+
+    fn next_timer(&self) -> Option<Duration> {
+        None
+    }
+
+    fn request_redraw(&mut self) {
+        self.page.request_redraw();
+    }
+
+    fn render(
+        &mut self,
+        rot: &mut PpaRotator,
+        target: Target,
+        all: bool,
+        poll: &mut dyn FnMut(),
+    ) -> Option<Rendered> {
+        self.page.render(rot, target, all, poll)
+    }
 }
 
 fn main() -> ! {
@@ -80,25 +155,23 @@ async fn app() {
     input::start(i2c, ioexp, variant);
     let mut rot = PpaRotator::new().expect("PPA");
 
-    let window = platform::init();
-    let ui = UiBench::new().expect("Slint UI");
-    ui.show().expect("show");
-
-    // The list: one row component in an offscreen window, re-rendered for
-    // each row that scrolls into view.
-    let row_window = platform::offscreen_window(640, ROW_H as u32);
-    let row = TrackRow::new().expect("Slint row");
-    row.show().expect("show row");
+    // The list: a scene of one row, rendered again for each row that
+    // scrolls into view.
+    let scene = Rc::new(OffscreenScene::new(
+        TrackState::default(),
+        bench::track_row,
+        bench::LIST_W,
+        bench::ROW_H,
+    ));
     let layout = Layout {
-        x: 640,
+        x: bench::LIST_X as usize,
         y: 0,
-        width: 640,
+        width: bench::LIST_W as usize,
         height: 720,
-        row_h: ROW_H,
+        row_h: bench::ROW_H as usize,
         slots: 64,
         slop: 12.0,
-        // The list area's background in `ui_bench.slint`.
-        background: rgb565(Color::from_rgb_u8(0x14, 0x1a, 0x20)),
+        background: bench::LIST_BACKGROUND.rgb565(),
         page_draws_still: false,
         // The layer has every touch: it only scrolls.
         swipe: false,
@@ -106,35 +179,18 @@ async fn app() {
         corners: None,
         frames: None,
     };
-    let mut list = ListLayer::new(layout, row_window, Tracks { row });
+    let rows = Tracks {
+        scene: scene.clone(),
+    };
+    let mut list = ListLayer::new(layout, scene as Rc<dyn Offscreen>, rows);
     list.prerender(&mut rot);
 
-    // Once per second: uptime as the clock and the frame stats.
-    let weak = ui.as_weak();
-    let clock = Timer::default();
-    clock.start(
-        TimerMode::Repeated,
-        core::time::Duration::from_millis(1000),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let s = Instant::now().as_secs();
-            // Set only what changed, so unchanged fields stay clean.
-            let set = |cur: SharedString, new: u64, f: &dyn Fn(SharedString)| {
-                let new = SharedString::from(format!("{new:02}"));
-                if cur != new {
-                    f(new);
-                }
-            };
-            set(ui.get_hours(), s / 3600 % 24, &|v| ui.set_hours(v));
-            set(ui.get_minutes(), s / 60 % 60, &|v| ui.set_minutes(v));
-            set(ui.get_seconds(), s % 60, &|v| ui.set_seconds(v));
-            let (fps, render_ms) = stats::last();
-            ui.set_stats(SharedString::from(format!(
-                "{fps:.1} fps · render {render_ms:.1} ms · {variant:?}"
-            )));
-        },
-    );
-
+    let screen = Bench {
+        page: BuoyantScreen::new(BenchState::default(), bench::view),
+        start: Instant::now(),
+        second: None,
+        variant,
+    };
     backlight.set_percent(100).expect("backlight");
-    render_loop::run(window, display, &mut rot, Some(&mut list)).await
+    render_loop::run(screen, display, &mut rot, Some(&mut list)).await
 }
