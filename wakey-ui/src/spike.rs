@@ -46,53 +46,76 @@ pub fn clock_view(s: &ClockState) -> impl View<Color, ClockState> + use<> {
     .with_infinite_max_height()
 }
 
-/// The keyboard page's state: which key is held, if any.
+/// The keyboard page's state: what was typed, and a key shown held (for
+/// the measurements).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeyboardState {
     pub pressed: Option<&'static str>,
+    pub typed: String,
 }
 
 static ROW_1: [&str; 11] = ["q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "-"];
 static ROW_2: [&str; 11] = ["a", "s", "d", "f", "g", "h", "j", "k", "l", "'", "."];
 static ROW_3: [&str; 9] = ["^", "y", "x", "c", "v", "b", "n", "m", "<"];
 
-fn key(label: &'static str, pressed: bool) -> impl View<Color, KeyboardState> + use<> {
-    let fill = if pressed { ACCENT } else { SURFACE };
-    ZStack::new((
-        RoundedRectangle::new(16).foreground_color(fill),
-        Text::new(label, &INTER_40).foreground_color(TEXT),
-    ))
-    .frame_sized(100, 88)
+/// A key that types its label (`<`: backspace).
+fn typing_key(label: &'static str, held: bool) -> impl View<Color, KeyboardState> + use<> {
+    crate::controls::key(
+        label.into(),
+        None,
+        held,
+        100,
+        move |s: &mut KeyboardState| {
+            if label == "<" {
+                s.typed.pop();
+            } else {
+                s.typed.push_str(label);
+            }
+        },
+    )
 }
 
 fn key_row<const N: usize>(
     keys: &'static [&'static str; N],
     pressed: Option<&'static str>,
 ) -> impl View<Color, KeyboardState> + use<N> {
-    ForEach::<N>::new_horizontal(keys, move |k: &&'static str| key(k, pressed == Some(*k)))
-        .with_spacing(10)
+    ForEach::<N>::new_horizontal(keys, move |k: &&'static str| {
+        typing_key(k, pressed == Some(*k))
+    })
+    .with_spacing(10)
 }
 
 /// A text field and three rows of keys plus a bottom row: about the name
-/// page's 35 items.
+/// page's 35 items. The keys type into the field.
 pub fn keyboard_view(s: &KeyboardState) -> impl View<Color, KeyboardState> + use<> {
+    let (field, color) = if s.typed.is_empty() {
+        ("Wake up".to_owned(), TEXT_DIM)
+    } else {
+        (s.typed.clone(), TEXT)
+    };
     VStack::new((
         ZStack::new((
             RoundedRectangle::new(28).foreground_color(SURFACE),
-            Text::new("Wake up", &INTER_40).foreground_color(TEXT),
+            Text::new(field, &INTER_40).foreground_color(color),
         ))
         .frame_sized(1000, 96),
         key_row(&ROW_1, s.pressed),
         key_row(&ROW_2, s.pressed),
         key_row(&ROW_3, s.pressed),
         HStack::new((
-            key("123", s.pressed == Some("123")),
-            ZStack::new((
-                RoundedRectangle::new(16).foreground_color(SURFACE),
-                Text::new("space", &INTER_40).foreground_color(TEXT_DIM),
-            ))
-            .frame_sized(540, 88),
-            key("Done", s.pressed == Some("Done")),
+            typing_key("123", s.pressed == Some("123")),
+            crate::controls::key("space".into(), None, false, 540, |s: &mut KeyboardState| {
+                s.typed.push(' ');
+            }),
+            crate::controls::key(
+                "Done".into(),
+                None,
+                s.pressed == Some("Done"),
+                100,
+                |s: &mut KeyboardState| {
+                    s.typed.clear();
+                },
+            ),
         ))
         .with_spacing(10),
     ))
@@ -100,6 +123,7 @@ pub fn keyboard_view(s: &KeyboardState) -> impl View<Color, KeyboardState> + use
     .flex_frame()
     .with_infinite_max_width()
     .with_infinite_max_height()
+    .background_color(crate::theme::BACKGROUND, Rectangle)
 }
 
 /// The night sky's colours from top to bottom (`wakey_core::sky`'s five

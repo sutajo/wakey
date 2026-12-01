@@ -7,7 +7,10 @@
 //!   held key moving along a row;
 //! - the clock page: full repaint over the dithered sky, then the seconds
 //!   ticking for 10 s (what each tick repaints and costs);
-//! - the `app` task's stack high-water mark.
+//! - the `app` task's stack high-water mark;
+//!
+//! then the keyboard page in the render loop, typing by touch
+//! (`ui::buoyant::BuoyantScreen`).
 //!
 //! `cargo run --release --bin buoyant_spike`
 
@@ -18,12 +21,14 @@ use wakey::board::Board;
 use wakey::display::Display;
 use wakey::display::dma2d::Picture;
 use wakey::display::ppa::{PpaRotator, Target};
+use wakey::ui::buoyant::BuoyantScreen;
+use wakey::ui::{input, render_loop};
 use wakey_ui::damage::Region;
 use wakey_ui::spike::{self, ClockState, KeyboardState, Scene};
 use wakey_ui::{DisplayList, Rect, raster};
 
 fn main() -> ! {
-    wakey::runtime::start(|spawner| spawner.spawn(app().unwrap()))
+    wakey::runtime::start(|spawner| spawner.spawn(app(spawner).unwrap()))
 }
 
 /// Milliseconds since `t0`, with a fraction.
@@ -75,13 +80,41 @@ fn full() -> Region {
     Region::full(Rect::new(0, 0, spike::WIDTH as i32, spike::HEIGHT as i32))
 }
 
+/// Taps "hello" on the spike's keyboard (its keys at these centres), as a
+/// finger would: the touch thread's queue.
 #[embassy_executor::task]
-async fn app() {
+async fn type_hello() {
+    const KEYS: [(f32, f32); 5] = [
+        (640.0, 364.0),
+        (310.0, 264.0),
+        (970.0, 364.0),
+        (970.0, 364.0),
+        (970.0, 264.0),
+    ];
+    Timer::after_secs(2).await;
+    for (x, y) in KEYS {
+        for phase in [input::Phase::Down, input::Phase::Up] {
+            let at = Instant::now();
+            input::EVENTS
+                .send(input::TouchEvent { phase, x, y, at })
+                .await;
+            Timer::after_millis(60).await;
+        }
+        Timer::after_millis(340).await;
+    }
+    log::info!("spike: typed hello");
+}
+
+#[embassy_executor::task]
+async fn app(spawner: embassy_executor::Spawner) {
     let Board {
         mut display,
         mut backlight,
+        i2c,
+        ioexp,
         ..
     } = Board::init().expect("board init");
+    let variant = display.variant();
     let mut rot = PpaRotator::new().expect("PPA");
     backlight.set_percent(100).expect("backlight");
     let start = Instant::now();
@@ -165,8 +198,15 @@ async fn app() {
         draw(&mut display, &mut rot, clock.list(), &region).await;
     }
     log::info!("spike: stack left at the end {} bytes", stack_left());
-    log::info!("spike: done");
-    loop {
-        Timer::after_secs(60).await;
-    }
+
+    // ── The keyboard in the render loop, by touch ───────────────────────
+    log::info!("spike: keyboard by touch");
+    input::start(i2c, ioexp, variant);
+    // Types "hello" by itself; with feature `ui-bench` every frame is
+    // logged (its time and what it repainted).
+    #[cfg(feature = "ui-bench")]
+    wakey::ui::trace::ENABLED.store(true, core::sync::atomic::Ordering::Relaxed);
+    spawner.spawn(type_hello().unwrap());
+    let screen = BuoyantScreen::new(KeyboardState::default(), spike::keyboard_view);
+    render_loop::run(screen, display, &mut rot, None).await
 }

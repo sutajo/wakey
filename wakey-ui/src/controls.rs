@@ -184,12 +184,14 @@ where
     .with_alignment(Alignment::TopLeading)
 }
 
-/// A keyboard key, 100 × 88: a character, or an icon (shift, backspace).
-/// Acts when touched. `active`: amber (shift on).
+/// A keyboard key, `width` × 88 (100, or the space bar's): a character,
+/// or an icon (shift, backspace). Acts when touched. `active`: amber (shift
+/// on).
 pub fn key<S, A>(
     text: String,
     icon_kind: Option<IconKind>,
     active: bool,
+    width: u32,
     action: A,
 ) -> impl View<Color, S> + use<S, A>
 where
@@ -211,7 +213,7 @@ where
                 Text::new(text.clone(), &INTER_40).foreground_color(TEXT)
             }),
         ))
-        .frame_sized(100, 88)
+        .frame_sized(width, 88)
     })
     .acting_on_press()
 }

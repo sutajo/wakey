@@ -5470,7 +5470,10 @@ name = "wakey-ui"
 version = "0.1.0"
 dependencies = [
  "buoyant",
+ "embedded-touch",
  "fontdue",
+ "serde_json",
+ "zeno",
 ]
 
 [[package]]

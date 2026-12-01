@@ -48,11 +48,14 @@ fn page(s: &Page) -> impl View<Color, Page> + use<> {
                 },
             ),
             HStack::new((
-                key("q".into(), None, false, |p: &mut Page| p.keys.push('q')),
+                key("q".into(), None, false, 100, |p: &mut Page| {
+                    p.keys.push('q')
+                }),
                 key(
                     String::new(),
                     Some(IconKind::Shift),
                     s.shift,
+                    100,
                     |p: &mut Page| {
                         p.shift = !p.shift;
                     },
@@ -61,6 +64,7 @@ fn page(s: &Page) -> impl View<Color, Page> + use<> {
                     String::new(),
                     Some(IconKind::Backspace),
                     false,
+                    100,
                     |p: &mut Page| {
                         p.keys.pop();
                     },

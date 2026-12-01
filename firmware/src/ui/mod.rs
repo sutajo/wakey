@@ -7,6 +7,7 @@
 //!
 //! - [`screen`]: what the rest needs of the UI framework ([`screen::Screen`],
 //!   [`screen::Offscreen`]), whichever draws.
+//! - [`buoyant`]: a page on buoyant (`wakey-ui`) as a [`screen::Screen`].
 //! - [`platform`]: Slint platform and windows, rendering through the PPA;
 //!   the Slint [`screen::Screen`].
 //! - [`render_loop`]: the frame loop and the [`render_loop::FrameHook`]
@@ -24,6 +25,7 @@
 //!   work (feature `ui-bench`).
 
 pub mod backdrop;
+pub mod buoyant;
 pub mod dim;
 pub mod input;
 pub mod list_layer;

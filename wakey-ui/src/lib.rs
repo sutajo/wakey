@@ -26,5 +26,7 @@ pub mod theme;
 pub mod wheel;
 pub mod widgets;
 
+/// The framework the views are built with, for the firmware.
+pub use buoyant;
 pub use color::Color;
 pub use recorder::{DisplayList, Recorder, Rect};

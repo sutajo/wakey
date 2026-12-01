@@ -11,7 +11,8 @@ use buoyant::primitives::Size;
 use buoyant::render::AnimatedJoin;
 use buoyant::view::prelude::*;
 use core::time::Duration;
-use embedded_touch::{Phase, Tool, Touch, TouchPoint};
+pub use embedded_touch::Phase;
+use embedded_touch::{Tool, Touch, TouchPoint};
 
 /// The screen, landscape.
 pub const WIDTH: u32 = 1280;
@@ -57,6 +58,11 @@ where
     /// Lays the view out again (what a state change costs before drawing).
     pub fn rebuild(&mut self) {
         self.app.force_rebuild();
+    }
+
+    /// True while an animation runs (the last frame recorded one).
+    pub fn animating(&self) -> bool {
+        self.animating
     }
 
     /// Whether the next frame may differ from the last one.
