@@ -126,6 +126,8 @@ Two sets of credentials are involved. The first is an **API client**, which iden
 
 The clock reads `config.json` from the card at start and writes the alarms back when they are changed on the screen. Settings missing from the file are added with their defaults.
 
+The clock also keeps a copy of `config.json` in its internal flash. Without a card it uses that copy: alarms set on the screen are kept across restarts, but sounds, photos and TIDAL downloads need a card (an alarm without its sound rings with the built-in tone). A card without `config.json` gets the copy when the clock starts, so alarms set without a card stay when one goes in; a card with its own `config.json` takes precedence.
+
 ```json
 {
   "language": "en",

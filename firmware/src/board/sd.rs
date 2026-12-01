@@ -13,8 +13,17 @@ use esp_idf_svc::hal::sd::{SdCardConfiguration, SdCardDriver};
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys::{self as sys, EspError, esp};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MOUNT_POINT: &str = "/sdcard";
+
+/// A card is mounted at [`MOUNT_POINT`].
+static MOUNTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a card is mounted (inserted and readable at start).
+pub fn mounted() -> bool {
+    MOUNTED.load(Ordering::Relaxed)
+}
 
 /// `rel` on the card (`"tidal/state.json"` → `/sdcard/tidal/state.json`).
 pub fn path(rel: &str) -> PathBuf {
@@ -43,6 +52,12 @@ pub fn replace(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 pub struct SdCard {
     _fs: MountedFatfs<Fatfs<SdCardDriver<SdMmcHostDriver<'static>>>>,
     _pin_supply: PinSupply,
+}
+
+impl Drop for SdCard {
+    fn drop(&mut self) {
+        MOUNTED.store(false, Ordering::Relaxed);
+    }
 }
 
 /// LDO channel 4 at 3.3 V for the SD pins; released on drop.
@@ -101,10 +116,13 @@ pub fn mount(slot: SDMMC0<'static>, p: SdPins) -> Result<SdCard, EspError> {
     let mounted = SdCardDriver::new_mmc(host, &cfg)
         .and_then(|card| MountedFatfs::mount(Fatfs::new_sdcard(0, card)?, MOUNT_POINT, 4));
     match mounted {
-        Ok(fs) => Ok(SdCard {
-            _fs: fs,
-            _pin_supply: pin_supply,
-        }),
+        Ok(fs) => {
+            MOUNTED.store(true, Ordering::Relaxed);
+            Ok(SdCard {
+                _fs: fs,
+                _pin_supply: pin_supply,
+            })
+        }
         Err(e) => {
             restore_sdio_host();
             Err(e)

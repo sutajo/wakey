@@ -97,8 +97,8 @@ Shared state: the system I2C bus is `Arc<Mutex<SysI2c>>` (`SharedI2c`), locked p
 
 1. `Board::init()`: I2C bus recovery (9 clocks + STOP; the RTC and expanders stay powered across resets) → expanders (rails off, LCD and touch in reset, then released) → RTC configuration → backlight PWM, dark → panel variant from the touch controller → display (DSI PHY LDO, panel init, DPI streaming) → microSD (optional).
 2. `clock::init`: system time from the RTC (or the build time).
-3. `config::load`: `config.json` from the card; settings missing from the file are added at their defaults. A file that cannot be read stops here (below). Then the language (`texts::init`) and the time zone (`clock::set_time_zone`).
-4. `net::start`: the `wifi` thread (sessions, below). NVS is taken once here and shared with the alarm.
+3. `config::init`, `config::load`: `config.json` from the card; settings missing from the file are added at their defaults. A file that cannot be read stops here (below). The clock keeps a copy in NVS (namespace `wakey`, key `config`, at most 8 KB, `config::internal`): every write goes to the card and the copy, a card without the file gets the copy, and without a card the copy is loaded and saved (the alarms survive a restart without a card). `ui-bench` builds keep no copy (their sample alarms must not reach it). Then the language (`texts::init`) and the time zone (`clock::set_time_zone`).
+4. `net::start`: the `wifi` thread (sessions, below). NVS is taken once, before `config::load`, and shared with the config's copy and the alarm.
 5. `Player::new`, then the built-in speaker (`BuiltinSpeaker::start`: I2S0 stream, ES8388 codec, `speaker` thread) with a source from the player.
 6. `input::start`: the `touch` thread.
 7. `UsbAudio::start`: USB host, `uac` thread (USB-A 5 V, root port, device), with another source from the player.

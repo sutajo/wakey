@@ -222,7 +222,8 @@ pub async fn run() {
 /// Without alarms (no microSD card): sample ones in memory, more than the
 /// list shows (its scroll and swipe steps need them), set hours from now so
 /// none rings during the run. Nothing is saved (a toggle or delete reports
-/// the failure, as it would).
+/// the failure, as it would: ui-bench builds keep no internal copy of
+/// `config.json`).
 pub fn with_sample_alarms(mut config: wakey_core::config::Config) -> wakey_core::config::Config {
     use wakey_core::alarm::AlarmConfig;
     if !config.alarms.is_empty() {

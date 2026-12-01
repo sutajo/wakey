@@ -83,7 +83,7 @@ src/
 │                      (Wakey's peer-data messages), ota.rs (images from the c6 partition, OTA)
 ├─ ambient.rs          camera as light meter, backlight
 ├─ clock.rs            system time from the RTC, local time, RTC sync
-├─ config.rs           config.json on the SD card: loading, saving alarms and the TIDAL session
+├─ config.rs           config.json on the SD card and its copy in NVS (no card): loading, saving alarms and the TIDAL session
 ├─ sounds.rs           sounds/ on the SD card, choosing today's random file
 ├─ board/              Tab5 hardware, Board::init
 │  ├─ i2c.rs           shared system I2C bus, bus recovery

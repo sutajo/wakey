@@ -176,6 +176,11 @@ async fn app(
     } = Board::init().expect("board init");
 
     clock::init(&rtc);
+    let nvs = EspDefaultNvsPartition::take().expect("NVS");
+    // Not with ui-bench: its sample alarms (below) must not reach the
+    // internal copy, where a later firmware without a card would find them.
+    #[cfg(not(feature = "ui-bench"))]
+    config::init(nvs.clone());
     let config = match config::load() {
         Ok(c) => c,
         Err(e) => config_error(display, backlight, e).await,
@@ -187,7 +192,6 @@ async fn app(
     clock::set_time_zone(&config.time_zone);
     // Before the alarms are moved out of `config`.
     let shown = settings_page::Shown::new(&config);
-    let nvs = EspDefaultNvsPartition::take().expect("NVS");
     let wifi = net::start(
         net::Setup {
             modem,
