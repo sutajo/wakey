@@ -12,6 +12,7 @@ use buoyant::render::IntrinsicShape;
 use buoyant::transition::Opacity;
 use buoyant::view::{ViewLayout, ViewMarker};
 use core::marker::PhantomData;
+use core::time::Duration;
 use embedded_touch::{Phase, Touch};
 
 /// What the finger did, in the view's coordinates.
@@ -57,7 +58,7 @@ where
 impl<Captures, Inner, ViewFn, F> ViewLayout<Captures> for Pointer<ViewFn, Inner, F>
 where
     Captures: ?Sized,
-    F: Fn(&mut Captures, Gesture),
+    F: Fn(&mut Captures, Gesture, Duration),
     Inner: ViewLayout<Captures>,
     Inner::Renderables: IntrinsicShape,
     ViewFn: Fn(bool) -> Inner,
@@ -147,7 +148,7 @@ where
             }
             _ => return TouchResult::Deferred,
         };
-        (self.on)(captures, gesture);
+        (self.on)(captures, gesture, context.app_time);
         context.request_view_rebuild();
         TouchResult::Handled
     }

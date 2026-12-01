@@ -94,6 +94,11 @@ where
         self.current = next;
     }
 
+    /// The app time touches see (until the next frame sets its own).
+    pub fn set_time(&mut self, time: Duration) {
+        self.app.set_time(time);
+    }
+
     /// A touch at (`x`, `y`) (one finger: id 0) to the views.
     pub fn touch(&mut self, phase: Phase, x: i32, y: i32) {
         let touch = Touch::new(0, TouchPoint::new(x, y), phase, Tool::Finger);

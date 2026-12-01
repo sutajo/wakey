@@ -35,6 +35,13 @@ impl Color {
         Self { a, ..self }
     }
 
+    /// At opacity `alpha` (0–1), as Slint's `with-alpha()`: rounded as Slint
+    /// rounds ([`quantize`]).
+    #[must_use]
+    pub fn with_opacity(self, alpha: f32) -> Self {
+        self.with_alpha(quantize(alpha.clamp(0.0, 1.0)))
+    }
+
     /// The colour as the panel's RGB565.
     pub const fn rgb565(self) -> u16 {
         (self.r as u16 >> 3) << 11 | (self.g as u16 >> 2) << 5 | self.b as u16 >> 3
@@ -56,7 +63,7 @@ impl Color {
     /// (same rounding), so colours match Slint's to the bit.
     fn scale_value(self, by: f32) -> Self {
         let unq = |v: u8| f32::from(v) / 255.0;
-        let q = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+        let q = |v: f32| quantize(v.clamp(0.0, 1.0));
         let (r, g, b) = (unq(self.r), unq(self.g), unq(self.b));
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
@@ -118,4 +125,14 @@ impl AlphaColor for Color {
     fn alpha(&self) -> u8 {
         self.a
     }
+}
+
+/// 0–1 to 0–255 as `i-slint-core`'s colour conversion does: up only past
+/// a half (178.5 is 178; `f32::round` would make it 179).
+pub const fn quantize(value: f32) -> u8 {
+    let mut v = value * 255.0;
+    if v % 1.0 > 0.5 {
+        v += 0.5;
+    }
+    v as u8
 }

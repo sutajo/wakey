@@ -2,6 +2,7 @@
 //! had them, moving over one at a time: each a state (what the page
 //! shows, set by the app) and a view.
 
+pub mod alarm;
 pub mod config_error;
 pub mod name;
 pub mod settings;

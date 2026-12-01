@@ -1024,7 +1024,37 @@ fn alarm_list_scenes(p: &Preview) {
     p.shot("1-list-empty");
 }
 
+/// The alarm page's labels on buoyant.
+fn alarm_labels(p: &Preview) -> wakey_ui::pages::alarm::AlarmLabels {
+    let l = &p.texts.labels;
+    wakey_ui::pages::alarm::AlarmLabels {
+        cancel: l.cancel.clone(),
+        save: l.save.clone(),
+        name: l.name.clone(),
+        name_optional: l.name_optional.clone(),
+        days: l.days.clone(),
+        choose_a_day: l.choose_a_day.clone(),
+        sound: l.sound.clone(),
+        weekdays: p.texts.weekdays_short.clone(),
+    }
+}
+
+/// The alarm page's scene just saved, on buoyant, compared.
+fn compare_alarm(p: &Preview, name: &str, state: wakey_ui::pages::alarm::AlarmState) {
+    if !p.wanted(name) {
+        return;
+    }
+    let ours = buoyant::render(state, wakey_ui::pages::alarm::view);
+    let slint = &p.buffers.borrow()[p.front.get()];
+    let differ = buoyant::compare(&p.out, name, slint, &ours);
+    println!("         {name}: buoyant differs in {differ} pixels");
+}
+
 fn alarm_page_scenes(p: &Preview) {
+    use wakey_ui::buoyant::primitives::Point;
+    use wakey_ui::pages::alarm::AlarmState;
+    use wakey_ui::pointer::Gesture;
+    use wakey_ui::wheel::WheelState;
     let ui = &p.ui;
     let editor = ui.global::<AlarmEditor>();
     editor.set_hour(16);
@@ -1040,16 +1070,48 @@ fn alarm_page_scenes(p: &Preview) {
     editor.set_fade("10 s".into());
     ui.set_page(Page::Alarm);
     p.shot("2-alarm");
+    let yoga = AlarmState {
+        hours: WheelState::new(24, 16),
+        minutes: WheelState::new(60, 45),
+        name: "Yoga".into(),
+        days: [true, false, false, false, false, false, false],
+        any_day: true,
+        relative: fill(&texts.alarm.rings_in, &[("time", &rings_in)]),
+        sound: "Morning light".into(),
+        volume_bars: 3,
+        fade: "10 s".into(),
+        labels: alarm_labels(p),
+        ..Default::default()
+    };
+    compare_alarm(p, "2-alarm", yoga.clone());
     // Drag the minute wheel up by two and a half rows, mid-drag.
     p.press(420.0, 352.0);
+    let mut dragged = yoga.clone();
+    // The same finger on buoyant's wheel (its own coordinates).
+    dragged
+        .minutes
+        .gesture(Gesture::Down(Point::new(140, 220)), Duration::ZERO);
     for i in 1..=11 {
         p.move_to(420.0, 352.0 - i as f32 * 20.0);
         p.run(16);
+        dragged.minutes.gesture(
+            Gesture::Move(Point::new(140, 220 - i * 20)),
+            Duration::from_millis(16 * i as u64),
+        );
     }
     p.shot("2-alarm-dragging");
+    compare_alarm(p, "2-alarm-dragging", dragged);
     p.release(420.0, 132.0);
     p.run(1500);
     p.shot("2-alarm-settled");
+    compare_alarm(
+        p,
+        "2-alarm-settled",
+        AlarmState {
+            minutes: WheelState::new(60, editor.get_minute()),
+            ..yoga
+        },
+    );
     // A new alarm. The page is left for a frame, as on the device: a page
     // still shown would keep its wheels where they were dragged to.
     ui.set_page(Page::Clock);
@@ -1062,6 +1124,20 @@ fn alarm_page_scenes(p: &Preview) {
     editor.set_sound(texts.sound.built_in.as_str().into());
     ui.set_page(Page::Alarm);
     p.shot("2-alarm-new-no-days");
+    compare_alarm(
+        p,
+        "2-alarm-new-no-days",
+        AlarmState {
+            hours: WheelState::new(24, 7),
+            minutes: WheelState::new(60, 0),
+            relative: fill(&texts.alarm.rings_in, &[("time", &rings_in)]),
+            sound: texts.sound.built_in.clone(),
+            volume_bars: 3,
+            fade: "10 s".into(),
+            labels: alarm_labels(p),
+            ..Default::default()
+        },
+    );
 }
 
 fn sound_page_scenes(p: &Preview) {
@@ -1376,11 +1452,9 @@ fn settings_scenes(p: &Preview) {
     let mut b_strip: Vec<b::StripItem> = PHOTO_COLOURS[..4]
         .iter()
         .map(|&(a, c)| b::StripItem {
-            picture: Some(wakey_ui::picture::insert(wakey_ui::picture::Picture::rgb565(
-                182,
-                104,
-                gradient565(182, 104, a, c),
-            ))),
+            picture: Some(wakey_ui::picture::insert(
+                wakey_ui::picture::Picture::rgb565(182, 104, gradient565(182, 104, a, c)),
+            )),
             preparing: false,
             progress: 0.0,
         })
@@ -1432,6 +1506,20 @@ fn umlaut_scenes(p: &Preview) {
     ui.global::<AlarmEditor>().set_name("Übung Ärger Öl".into());
     ui.set_page(Page::Alarm);
     p.shot("2-alarm-umlauts");
+    // As the alarm scenes left the page: a new alarm, no day chosen.
+    compare_alarm(
+        p,
+        "2-alarm-umlauts",
+        wakey_ui::pages::alarm::AlarmState {
+            hours: wakey_ui::wheel::WheelState::new(24, 7),
+            name: "Übung Ärger Öl".into(),
+            sound: p.texts.sound.built_in.clone(),
+            volume_bars: 3,
+            fade: "10 s".into(),
+            labels: alarm_labels(p),
+            ..Default::default()
+        },
+    );
     let clock = ui.global::<Clock>();
     clock.set_alarm("40px: ÜÄÖ üäö".into());
     clock.set_date("40px: ÜÄÖ üäö".into());

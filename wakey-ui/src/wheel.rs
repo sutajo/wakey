@@ -168,10 +168,10 @@ impl WheelState {
 
 /// The wheel at `state`: seven rows of two digits at 72 px, the middle one
 /// bright, the others fading with distance, clipped to five rows. Touches
-/// go to `on` (which calls [`WheelState::gesture`]).
+/// go to `on` with the app time (it calls [`WheelState::gesture`]).
 pub fn wheel<S, F>(state: &WheelState, on: F) -> impl View<Color, S> + use<S, F>
 where
-    F: Fn(&mut S, Gesture),
+    F: Fn(&mut S, Gesture, Duration),
 {
     let base = state.pos.floor();
     let frac = state.pos - base;
@@ -185,7 +185,7 @@ where
             TEXT
         } else {
             let a = (1.0 - d.abs() * 0.3).max(0.0);
-            TEXT_DIM.with_alpha((a * 255.0).round() as u8)
+            TEXT_DIM.with_opacity(a)
         };
         (format!("{n:02}"), y, color)
     });

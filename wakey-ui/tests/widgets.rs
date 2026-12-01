@@ -83,7 +83,7 @@ fn gallery(s: &Gallery) -> impl View<Color, Gallery> + use<> {
         ))
         .with_spacing(24),
         HStack::new((
-            chip("Mo".into(), s.chip, |g: &mut Gallery| g.chip = !g.chip),
+            chip("Mo".into(), s.chip, 76, |g: &mut Gallery| g.chip = !g.chip),
             switch(s.switch, true, true, |g: &mut Gallery| g.switch = !g.switch),
             switch(true, false, false, |g: &mut Gallery| {
                 g.taps.push("dead switch")
@@ -338,7 +338,7 @@ fn hours(s: &Hours) -> impl View<Color, Hours> + use<> {
             .foreground_color(theme::SURFACE)
             .frame_sized(WIDTH, ROW_H)
             .offset(0, 2 * ROW_H as i32),
-        wheel(&s.wheel, |h: &mut Hours, g| {
+        wheel(&s.wheel, |h: &mut Hours, g, _| {
             let now = h.now;
             h.clicks += h.wheel.gesture(g, now).ticked;
         }),
@@ -392,4 +392,31 @@ fn wheel_by_touch() {
         &mut fb,
     );
     save("wheel-rest", &fb);
+}
+
+/// A finger above the wheel, where its hidden rows reach (row 0 lies a row
+/// above its top edge at rest), is not the wheel's: the button there gets
+/// it on the alarm page.
+#[test]
+fn the_wheel_ignores_touches_beyond_its_clip() {
+    let mut scene = Scene::new(
+        Hours {
+            wheel: wakey_ui::wheel::WheelState::new(24, 7),
+            now: Duration::ZERO,
+            clicks: 0,
+        },
+        hours,
+    );
+    scene.record(Duration::ZERO, &mut Region::default());
+    // The wheel's top is at y 120; 40 px above it, then dragged down.
+    let x = 385;
+    scene.touch(Phase::Started, x, 80);
+    for i in 1..=6 {
+        scene.state_mut().now = Duration::from_millis(i * 40);
+        scene.touch(Phase::Moved, x, 80 + i as i32 * 30);
+    }
+    scene.touch(Phase::Ended, x, 260);
+    assert_eq!(scene.state().clicks, 0);
+    assert!(!scene.state().wheel.moving());
+    assert_eq!(scene.state().wheel.value(), 7);
 }

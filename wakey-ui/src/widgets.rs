@@ -116,9 +116,9 @@ where
     .acting_on_press()
 }
 
-/// A round weekday chip, 76 px; its colour follows `on` over 120 ms. The
-/// owner flips `on` in `action`.
-pub fn chip<S, A>(text: String, on: bool, action: A) -> impl View<Color, S> + use<S, A>
+/// A round weekday chip, `size` across (76, or as the page fits them); its
+/// colour follows `on` over 120 ms. The owner flips `on` in `action`.
+pub fn chip<S, A>(text: String, on: bool, size: u32, action: A) -> impl View<Color, S> + use<S, A>
 where
     A: Fn(&mut S),
 {
@@ -135,9 +135,10 @@ where
             Circle
                 .foreground_color(background)
                 .animated(Animation::linear(Duration::from_millis(120)), (on, pressed)),
-            label(text.clone(), &INTER_30, if on { TEXT } else { TEXT_DIM }).centered_in(76, 76),
+            label(text.clone(), &INTER_30, if on { TEXT } else { TEXT_DIM })
+                .centered_in(size, size),
         ))
-        .frame_sized(76, 76)
+        .frame_sized(size, size)
     })
 }
 
@@ -254,7 +255,7 @@ where
         ((t * 100.0).round() as u8).max(minimum)
     };
     Pointer::new(
-        move |s: &mut S, g: Gesture| {
+        move |s: &mut S, g: Gesture, _| {
             if let Gesture::Down(p) | Gesture::Move(p) = g {
                 let v = value_at(p.x);
                 if v != value {

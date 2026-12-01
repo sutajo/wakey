@@ -73,6 +73,7 @@ fn page(s: &Page) -> impl View<Color, Page> + use<> {
             .with_spacing(10),
             card_row(
                 "Sound".into(),
+                112,
                 |p: &mut Page| p.opened += 1,
                 || {
                     volume_bars(4)

@@ -68,7 +68,16 @@ impl<T: Render<C>, C: Interpolate + Copy> Render<C> for Clipped<T> {
 
 impl<T: IntrinsicShape> IntrinsicShape for Clipped<T> {
     fn content_shape(&self) -> ContentShape {
-        // FIXME: Clip content shape?
-        self.subtree.content_shape()
+        // wakey patch: what the clip hides cannot be touched (a wheel's rows
+        // beyond its edges took the taps meant for the button above it).
+        let shape = self.subtree.content_shape();
+        let Some(bounds) = shape.bounding_box() else {
+            return shape;
+        };
+        match bounds.intersection(&self.clip_rect) {
+            Some(visible) if visible == bounds => shape,
+            Some(visible) => visible.into(),
+            None => ContentShape::Empty,
+        }
     }
 }

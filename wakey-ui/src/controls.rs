@@ -106,31 +106,34 @@ where
     .round() as i32;
     let ms = if drag.dragging { 0 } else { 180 };
     let item_w = item_w.round() as u32;
-    Pointer::new(on, move |held| {
-        let items = items.clone();
-        ZStack::new((
-            RoundedRectangle::new(44).foreground_color(if held {
-                SURFACE_PRESSED
-            } else {
-                SURFACE
-            }),
-            RoundedRectangle::new(44)
-                .foreground_color(ACCENT_DARK)
-                .frame_sized(item_w, 88)
-                .offset(x, 0)
-                .animated(Animation::ease_out(Duration::from_millis(ms)), x),
-            ForEach::<4>::new_horizontal(&INDICES[..n], move |&i: &usize| {
-                label(
-                    items[i].clone(),
-                    &INTER_40,
-                    if i == selected { TEXT } else { TEXT_DIM },
-                )
-                .centered_in(item_w, 88)
-            }),
-        ))
-        .with_alignment(Alignment::TopLeading)
-        .frame_sized(width, 88)
-    })
+    Pointer::new(
+        move |s: &mut S, g, _| on(s, g),
+        move |held| {
+            let items = items.clone();
+            ZStack::new((
+                RoundedRectangle::new(44).foreground_color(if held {
+                    SURFACE_PRESSED
+                } else {
+                    SURFACE
+                }),
+                RoundedRectangle::new(44)
+                    .foreground_color(ACCENT_DARK)
+                    .frame_sized(item_w, 88)
+                    .offset(x, 0)
+                    .animated(Animation::ease_out(Duration::from_millis(ms)), x),
+                ForEach::<4>::new_horizontal(&INDICES[..n], move |&i: &usize| {
+                    label(
+                        items[i].clone(),
+                        &INTER_40,
+                        if i == selected { TEXT } else { TEXT_DIM },
+                    )
+                    .centered_in(item_w, 88)
+                }),
+            ))
+            .with_alignment(Alignment::TopLeading)
+            .frame_sized(width, 88)
+        },
+    )
 }
 
 /// The settings' vertical tabs, `width` wide: 88 px items 12 px apart, the
@@ -225,11 +228,13 @@ where
     .acting_on_press()
 }
 
-/// A row of the alarm page's card, as wide as offered and 112 high: its
-/// label left, a "›" right, what `content` builds over it (the page places
+/// A row of the alarm page's card, as wide as offered and `height` high
+/// (112, or 160 for the sound): its label left, a "›" right, both in the
+/// middle of the height; what `content` builds over it (the page places
 /// that); acts when touched.
 pub fn card_row<S, A, C, V>(
     text: String,
+    height: u32,
     action: A,
     content: C,
 ) -> impl View<Color, S> + use<S, A, C, V>
@@ -247,7 +252,7 @@ where
         ZStack::new((
             RoundedRectangle::new(28).foreground_color(background),
             label(text.clone(), &INTER_40, TEXT)
-                .size(None, Some(112))
+                .size(None, Some(height))
                 .align(Align::Start, Align::Center)
                 .padding(Edges::Leading, 32)
                 .flex_frame()
@@ -262,7 +267,7 @@ where
             content(),
         ))
         .frame()
-        .with_height(112)
+        .with_height(height)
     })
     .acting_on_press()
 }
