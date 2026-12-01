@@ -123,3 +123,63 @@ pub fn view(id: PictureId) -> Custom {
     let (w, h) = get(id.0).map_or((0, 0), |p| (u32::from(p.width), u32::from(p.height)));
     Custom::new(id.0, w, h)
 }
+
+/// Caps over a rectangle's rounded corners of `radius`: `color` outside the
+/// rounding (each pixel's share outside the circle from 4 × 4 samples, as
+/// the list layer's corners), premultiplied as Slint premultiplies an RGBA
+/// image. Top left, top right, bottom left, bottom right.
+pub fn corner_caps(radius: u16, color: crate::Color) -> [PictureId; 4] {
+    let r = usize::from(radius);
+    let rf = r as f32;
+    let cap = |mirror_x: bool, mirror_y: bool| {
+        let pixels: Box<[[u8; 4]]> = (0..r * r)
+            .map(|k| {
+                let (x, y) = (k % r, k / r);
+                let (i, j) = (
+                    if mirror_x { r - 1 - x } else { x },
+                    if mirror_y { r - 1 - y } else { y },
+                );
+                let mut n = 0u32;
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        let px = i as f32 + (sx as f32 + 0.5) / 4.0;
+                        let py = j as f32 + (sy as f32 + 0.5) / 4.0;
+                        if (rf - px).powi(2) + (rf - py).powi(2) > rf * rf {
+                            n += 1;
+                        }
+                    }
+                }
+                let a = ((n * 255 + 8) / 16) as u8;
+                let pm = |c: u8| (u16::from(c) * u16::from(a) / 255) as u8;
+                [pm(color.r), pm(color.g), pm(color.b), a]
+            })
+            .collect();
+        insert(Picture::rgba8_premultiplied(radius, radius, pixels))
+    };
+    [
+        cap(false, false),
+        cap(true, false),
+        cap(false, true),
+        cap(true, true),
+    ]
+}
+
+/// `caps` ([`corner_caps`]) over the corners of a `width × height` box.
+pub fn caps_view<S>(
+    caps: [PictureId; 4],
+    radius: u16,
+    width: u32,
+    height: u32,
+) -> impl buoyant::view::View<crate::Color, S> + use<S> {
+    use buoyant::view::prelude::*;
+    let [tl, tr, bl, br] = caps;
+    let r = i32::from(radius);
+    let (w, h) = (width as i32, height as i32);
+    ZStack::new((
+        view(tl),
+        view(tr).offset(w - r, 0),
+        view(bl).offset(0, h - r),
+        view(br).offset(w - r, h - r),
+    ))
+    .with_alignment(Alignment::TopLeading)
+}

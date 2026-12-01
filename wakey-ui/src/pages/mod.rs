@@ -9,3 +9,4 @@ pub mod config_error;
 pub mod name;
 pub mod photos;
 pub mod settings;
+pub mod sound;

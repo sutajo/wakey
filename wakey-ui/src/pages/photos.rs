@@ -22,7 +22,7 @@ use crate::custom::corners;
 use crate::font::{INTER_30, INTER_40};
 use crate::icon::{IconKind, icon, icon_shifted};
 use crate::label::{Align, label};
-use crate::picture::{self, Picture, PictureId};
+use crate::picture::{self, PictureId};
 use crate::text::elide;
 use crate::theme::{ACCENT, ACCENT_DARK, BACKGROUND, CARD, ERROR, TEXT, TEXT_DIM};
 use crate::widgets::{ButtonKind, back_button, button};
@@ -94,44 +94,9 @@ pub struct PhotoRow {
     pub caps: Option<[PictureId; 4]>,
 }
 
-/// The caps over a photo tile's rounded corners: the page background
-/// outside the rounding (each pixel's share outside the circle from 4 × 4
-/// samples, as the list layer's corners), registered as pictures.
+/// The caps over a photo tile's rounded corners ([`picture::corner_caps`]).
 pub fn corner_caps() -> [PictureId; 4] {
-    let r = usize::from(RADIUS);
-    let rf = r as f32;
-    let cap = |mirror_x: bool, mirror_y: bool| {
-        let pixels: Box<[[u8; 4]]> = (0..r * r)
-            .map(|k| {
-                let (x, y) = (k % r, k / r);
-                let (i, j) = (
-                    if mirror_x { r - 1 - x } else { x },
-                    if mirror_y { r - 1 - y } else { y },
-                );
-                let mut n = 0u32;
-                for sy in 0..4 {
-                    for sx in 0..4 {
-                        let px = i as f32 + (sx as f32 + 0.5) / 4.0;
-                        let py = j as f32 + (sy as f32 + 0.5) / 4.0;
-                        if (rf - px).powi(2) + (rf - py).powi(2) > rf * rf {
-                            n += 1;
-                        }
-                    }
-                }
-                let a = ((n * 255 + 8) / 16) as u8;
-                // Premultiplied, as Slint premultiplies an RGBA image.
-                let pm = |c: u8| (u16::from(c) * u16::from(a) / 255) as u8;
-                [pm(BACKGROUND.r), pm(BACKGROUND.g), pm(BACKGROUND.b), a]
-            })
-            .collect();
-        picture::insert(Picture::rgba8_premultiplied(RADIUS, RADIUS, pixels))
-    };
-    [
-        cap(false, false),
-        cap(true, false),
-        cap(false, true),
-        cap(true, true),
-    ]
+    picture::corner_caps(RADIUS, BACKGROUND)
 }
 
 /// A photo being prepared, in a tile (`PreparingPhoto`): a picture
@@ -204,17 +169,9 @@ fn tile<S>(
         matches!(t.kind, TileKind::Preparing | TileKind::Receiving).then(|| preparing(t.progress));
     let failed = (t.kind == TileKind::Failed).then(|| failed(&t.name, labels));
     // Over a photo: its rounded corners.
-    let caps = caps.filter(|_| photo).map(|[tl, tr, bl, br]| {
-        let r = i32::from(RADIUS);
-        let (w, h) = (TILE_W as i32, TILE_H as i32);
-        ZStack::new((
-            picture::view(tl),
-            picture::view(tr).offset(w - r, 0),
-            picture::view(bl).offset(0, h - r),
-            picture::view(br).offset(w - r, h - r),
-        ))
-        .with_alignment(Alignment::TopLeading)
-    });
+    let caps = caps
+        .filter(|_| photo)
+        .map(|caps| picture::caps_view(caps, RADIUS, TILE_W, TILE_H));
     ZStack::new((
         RoundedRectangle::new(if photo { 0 } else { RADIUS }).foreground_color(CARD),
         t.picture.filter(|_| photo).map(picture::view),

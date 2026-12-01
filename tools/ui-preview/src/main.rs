@@ -1636,6 +1636,79 @@ fn alarm_page_scenes(p: &Preview) {
     );
 }
 
+/// The sound scene just saved, on buoyant from `state` after `script` at
+/// `at`; compared.
+fn compare_sound<V, F>(
+    p: &Preview,
+    name: &str,
+    state: &wakey_ui::pages::sound::SoundState,
+    view: F,
+    script: impl FnOnce(&mut wakey_ui::scene::Scene<wakey_ui::pages::sound::SoundState, V, F>),
+    at: Duration,
+) where
+    V: wakey_ui::buoyant::view::View<wakey_ui::Color, wakey_ui::pages::sound::SoundState>,
+    V::FocusTree: wakey_ui::buoyant::focus::DefaultFocus,
+    V::Renderables: wakey_ui::buoyant::render::AnimatedJoin,
+    F: Fn(&wakey_ui::pages::sound::SoundState) -> V,
+{
+    if !p.wanted(name) {
+        return;
+    }
+    let ours = buoyant::render_scene(state.clone(), view, (W as u32, H as u32), script, at);
+    let slint = &p.buffers.borrow()[p.front.get()];
+    let differ = buoyant::compare(&p.out, name, slint, &ours);
+    println!("         {name}: buoyant differs in {differ} pixels");
+}
+
+/// A row of the sound list on buoyant.
+fn our_sound(
+    title: &str,
+    sub: &str,
+    selected: bool,
+    kind: wakey_ui::pages::sound::SoundRowKind,
+) -> wakey_ui::pages::sound::SoundRow {
+    wakey_ui::pages::sound::SoundRow {
+        title: title.into(),
+        sub: sub.into(),
+        selected,
+        kind,
+        ..Default::default()
+    }
+}
+
+/// [`track`] on buoyant: the cover a picture, RGB565 as Slint stores RGB888
+/// into the panel's format (the top bits).
+fn our_track(
+    title: &str,
+    artist: &str,
+    selected: bool,
+    a: [u8; 3],
+    b: [u8; 3],
+) -> wakey_ui::pages::sound::SoundRow {
+    let px = wakey_core::tidal::sync::COVER_PX;
+    let pixels: Box<[u16]> = (0..px * px)
+        .map(|i| {
+            let (x, y) = (i % px, i / px);
+            let f = (x + y) as f32 / (2 * px) as f32;
+            let mix = |c0: u8, c1: u8| (f32::from(c0) * (1.0 - f) + f32::from(c1) * f) as u8;
+            let (r, g, bl) = (mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]));
+            u16::from(r & 0xF8) << 8 | u16::from(g & 0xFC) << 3 | u16::from(bl >> 3)
+        })
+        .collect();
+    let cover = wakey_ui::picture::insert(wakey_ui::picture::Picture::rgb565(
+        px as u16, px as u16, pixels,
+    ));
+    wakey_ui::pages::sound::SoundRow {
+        cover: Some(cover),
+        ..our_sound(
+            title,
+            artist,
+            selected,
+            wakey_ui::pages::sound::SoundRowKind::TidalTrack,
+        )
+    }
+}
+
 fn sound_page_scenes(p: &Preview) {
     let ui = &p.ui;
     let picker = ui.global::<SoundPicker>();
@@ -1661,14 +1734,77 @@ fn sound_page_scenes(p: &Preview) {
     picker.set_fade(1);
     ui.set_page(Page::Sound);
     p.shot("3-sound");
+    // The same on buoyant.
+    use wakey_ui::pages::sound::{self as sp, SoundRowKind as K};
+    let l = &texts.labels;
+    let our_random = || {
+        our_sound(
+            &texts.sound.random,
+            &texts.sound.random_note,
+            false,
+            K::Random,
+        )
+    };
+    let mut ours = sp::SoundState {
+        rows: vec![
+            our_random(),
+            our_sound("Morning light", "", true, K::File),
+            our_sound("Birdsong", "", false, K::File),
+            our_sound("Church bells", "", false, K::File),
+            our_sound("Ocean waves", "", false, K::File),
+        ],
+        volume: 60,
+        can_save: true,
+        fade: 1,
+        caps: Some(wakey_ui::picture::corner_caps(
+            sp::CORNER_RADIUS,
+            wakey_ui::theme::BACKGROUND,
+        )),
+        labels: sp::SoundLabels {
+            alarm: l.alarm.clone(),
+            save: l.save.clone(),
+            files: l.files.clone(),
+            volume: l.volume.clone(),
+            fade_in: l.fade_in.clone(),
+            off: l.off.clone(),
+            preview: l.preview.clone(),
+            stop: l.stop.clone(),
+            tidal_scan: l.tidal_scan.clone(),
+        },
+        ..Default::default()
+    };
+    compare_sound(p, "3-sound", &ours, sp::view, |_| {}, Duration::ZERO);
     picker.set_previewing(true);
     p.shot("3-sound-previewing");
+    ours.previewing = true;
+    compare_sound(
+        p,
+        "3-sound-previewing",
+        &ours,
+        sp::view,
+        |_| {},
+        Duration::ZERO,
+    );
+    ours.previewing = false;
     picker.set_previewing(false);
     // The tab bar's highlight dragged from the files towards TIDAL.
     p.press(205.0, 176.0);
     p.move_to(290.0, 176.0);
     p.move_to(380.0, 176.0);
     p.shot("3-sound-tab-dragging");
+    compare_sound(
+        p,
+        "3-sound-tab-dragging",
+        &ours,
+        sp::view,
+        |sc| {
+            use wakey_ui::scene::Phase;
+            sc.touch(Phase::Started, 205, 176);
+            sc.touch(Phase::Moved, 290, 176);
+            sc.touch(Phase::Moved, 380, 176);
+        },
+        Duration::ZERO,
+    );
     p.release(380.0, 176.0);
     // Back to the files (nothing here switches the tab), animation done.
     p.advance(Duration::from_millis(300));
@@ -1680,12 +1816,26 @@ fn sound_page_scenes(p: &Preview) {
         SoundRowKind::AirdropNote,
     )])));
     p.shot("3-sound-no-files");
+    ours.rows = vec![our_sound(&texts.airdrop.ready, "", false, K::AirdropNote)];
+    compare_sound(
+        p,
+        "3-sound-no-files",
+        &ours,
+        sp::view,
+        |_| {},
+        Duration::ZERO,
+    );
     picker.set_tab(SoundTab::Tidal);
     picker.set_shown_tab(SoundTab::Tidal);
     picker.set_tidal_rows(ModelRc::new(VecModel::from(Vec::<SoundRow>::new())));
     picker.set_tidal_empty(texts.tidal.no_credentials.as_str().into());
     p.settle();
     p.shot("3-sound-tidal");
+    ours.tab = sp::SoundTab::Tidal;
+    ours.shown_tab = sp::SoundTab::Tidal;
+    ours.tidal_empty = texts.tidal.no_credentials.clone();
+    compare_sound(p, "3-sound-tidal", &ours, sp::view, |_| {}, Duration::ZERO);
+    ours.tidal_empty.clear();
 
     let coffee = |selected| {
         track(
@@ -1733,6 +1883,52 @@ fn sound_page_scenes(p: &Preview) {
     // The scrolling second lines at their start, as when the tab opens.
     picker.set_marquee_ms(0);
     p.shot("3-sound-tidal-list");
+    let our_coffee = |selected| {
+        our_track(
+            "Coffee by the Window",
+            "The Early Risers",
+            selected,
+            [240, 200, 80],
+            [200, 90, 40],
+        )
+    };
+    let our_golden =
+        |sub: &str| our_track("Golden Fields", sub, false, [250, 170, 60], [90, 40, 120]);
+    let our_failed = |sub: &str, selected| sp::SoundRow {
+        failed: true,
+        ..our_track("Morning Tide", sub, selected, [120, 90, 60], [30, 50, 40])
+    };
+    let mut our_loading = our_track(
+        "Paper Lanterns",
+        &queued("Juno Hale"),
+        false,
+        [40, 40, 40],
+        [200, 60, 50],
+    );
+    our_loading.progress = 0.45;
+    let mut our_both = our_sound(
+        "Slow Sunrise",
+        &queued("Ada Lindqvist"),
+        true,
+        K::TidalTrack,
+    );
+    our_both.progress = 0.7;
+    ours.tidal_rows = vec![
+        our_random(),
+        our_coffee(true),
+        our_failed(&removed("Elin Moor"), false),
+        our_loading,
+        our_both,
+        our_golden(&removed("The Harbour Lights")),
+    ];
+    compare_sound(
+        p,
+        "3-sound-tidal-list",
+        &ours,
+        sp::view,
+        |_| {},
+        Duration::ZERO,
+    );
     // The alarm's track failed to download: still selected (the alarm rings
     // the built-in tone), shown failed.
     picker.set_tidal_rows(ModelRc::new(VecModel::from(vec![
@@ -1742,12 +1938,35 @@ fn sound_page_scenes(p: &Preview) {
         golden("The Harbour Lights"),
     ])));
     p.shot("3-sound-tidal-picked-failed");
+    ours.tidal_rows = vec![
+        our_random(),
+        our_coffee(false),
+        our_failed("Elin Moor", true),
+        our_golden("The Harbour Lights"),
+    ];
+    compare_sound(
+        p,
+        "3-sound-tidal-picked-failed",
+        &ours,
+        sp::view,
+        |_| {},
+        Duration::ZERO,
+    );
     // The selected row at the top of the card: its corners stay round.
     picker.set_tidal_rows(ModelRc::new(VecModel::from(vec![
         coffee(true),
         golden("The Harbour Lights"),
     ])));
     p.shot("3-sound-tidal-corners");
+    ours.tidal_rows = vec![our_coffee(true), our_golden("The Harbour Lights")];
+    compare_sound(
+        p,
+        "3-sound-tidal-corners",
+        &ours,
+        sp::view,
+        |_| {},
+        Duration::ZERO,
+    );
 }
 
 fn name_page_scenes(p: &Preview) {
