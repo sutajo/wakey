@@ -1165,19 +1165,44 @@ fn sound_page_scenes(p: &Preview) {
 }
 
 fn name_page_scenes(p: &Preview) {
+    use wakey_ui::pages::name::{NameLabels, NameState, view};
     let ui = &p.ui;
     let editor = ui.global::<NameEditor>();
-    editor.set_text("Work".into());
-    ui.set_page(Page::Name);
-    p.shot("4-name");
-    editor.set_text("".into());
-    editor.set_shift(true);
-    p.shot("4-name-empty-shift");
-    editor.set_numbers(true);
-    p.shot("4-name-numbers");
-    editor.set_numbers(false);
-    editor.set_text("Übung Ärger Öl äöü ß".into());
-    p.shot("4-name-umlauts");
+    let (lower, upper) = p.texts.keyboard_rows();
+    let labels = &p.texts.labels;
+    // Each scene also on buoyant, compared.
+    let both = |name: &str, text: &str, shift: bool, numbers: bool| {
+        editor.set_text(text.into());
+        editor.set_shift(shift);
+        editor.set_numbers(numbers);
+        ui.set_page(Page::Name);
+        p.shot(name);
+        if !p.wanted(name) {
+            return;
+        }
+        let state = NameState {
+            text: text.into(),
+            shift,
+            numbers,
+            keys_lower: lower.clone(),
+            keys_upper: upper.clone(),
+            labels: NameLabels {
+                cancel: labels.cancel.clone(),
+                done: labels.done.clone(),
+                hint: labels.name_hint.clone(),
+                space: labels.space.clone(),
+            },
+            actions: Vec::new(),
+        };
+        let ours = buoyant::render(state, view);
+        let slint = &p.buffers.borrow()[p.front.get()];
+        let differ = buoyant::compare(&p.out, name, slint, &ours);
+        println!("         {name}: buoyant differs in {differ} pixels");
+    };
+    both("4-name", "Work", false, false);
+    both("4-name-empty-shift", "", true, false);
+    both("4-name-numbers", "", true, true);
+    both("4-name-umlauts", "Übung Ärger Öl äöü ß", false, false);
 }
 
 fn settings_scenes(p: &Preview) {

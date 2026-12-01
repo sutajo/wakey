@@ -7,6 +7,7 @@
 use crate::color::Color;
 use crate::font::{INTER_30, INTER_40};
 use crate::icon::{IconKind, icon};
+use crate::label::{Align, label};
 use crate::pointer::{Gesture, Pointer};
 use crate::theme::{
     ACCENT, ACCENT_DARK, DANGER, SURFACE, SURFACE_PRESSED, TEXT, TEXT_DIM, TEXT_FAINT,
@@ -70,7 +71,9 @@ where
                 RoundedRectangle::new(44).foreground_color(background),
                 HStack::new((
                     icon_kind.map(|k| icon(k, 36).foreground_color(fg)),
-                    Text::new(text.clone(), &INTER_40).foreground_color(fg),
+                    label(text.clone(), &INTER_40, fg)
+                        .size(None, Some(88))
+                        .align(Align::Start, Align::Center),
                 ))
                 .with_spacing(16),
             ))
@@ -97,7 +100,9 @@ where
             RoundedRectangle::new(44).foreground_color(background),
             HStack::new((
                 icon(IconKind::Back, 40).foreground_color(TEXT_DIM),
-                Text::new(text.clone(), &INTER_40).foreground_color(TEXT_DIM),
+                label(text.clone(), &INTER_40, TEXT_DIM)
+                    .size(None, Some(88))
+                    .align(Align::Start, Align::Center),
             ))
             .with_spacing(8)
             .padding(Edges::Leading, 16)
@@ -130,7 +135,7 @@ where
             Circle
                 .foreground_color(background)
                 .animated(Animation::linear(Duration::from_millis(120)), (on, pressed)),
-            Text::new(text.clone(), &INTER_30).foreground_color(if on { TEXT } else { TEXT_DIM }),
+            label(text.clone(), &INTER_30, if on { TEXT } else { TEXT_DIM }).centered_in(76, 76),
         ))
         .frame_sized(76, 76)
     })
@@ -201,7 +206,7 @@ where
     let n = items.len().min(PILL_INDICES.len());
     ForEach::<8>::new_horizontal(&PILL_INDICES[..n], move |&i: &usize| {
         let action = action.clone();
-        let label = items[i].clone();
+        let text = items[i].clone();
         let chosen = i == selected;
         Button::new(
             move |s: &mut S| action(s, i),
@@ -215,11 +220,12 @@ where
                 };
                 ZStack::new((
                     RoundedRectangle::new(44).foreground_color(background),
-                    Text::new(label.clone(), &INTER_30).foreground_color(if chosen {
-                        TEXT
-                    } else {
-                        TEXT_DIM
-                    }),
+                    label(
+                        text.clone(),
+                        &INTER_30,
+                        if chosen { TEXT } else { TEXT_DIM },
+                    )
+                    .centered_in(104, 88),
                 ))
                 .frame_sized(104, 88)
             },
@@ -307,10 +313,10 @@ pub fn marquee<S>(
         0.0
     };
     let x = |at: u32| (at as f32 - offset).round() as i32;
-    let line = |s: String| {
-        Text::new(s, font)
-            .foreground_color(color)
-            .fixed_size(true, true)
+    let line = move |s: String| {
+        label(s, font, color)
+            .size(None, Some(height))
+            .align(Align::Start, Align::Center)
     };
     ZStack::new((
         line(text.clone()).offset(x(0), 0),

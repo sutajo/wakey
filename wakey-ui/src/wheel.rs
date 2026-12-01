@@ -192,9 +192,8 @@ where
     Pointer::new(on, move |_held| {
         let row = |i: usize| {
             let (text, y, color) = rows[i].clone();
-            Text::new(text, &INTER_72)
-                .foreground_color(color)
-                .frame_sized(WIDTH, ROW_H)
+            crate::label::label(text, &INTER_72, color)
+                .centered_in(WIDTH, ROW_H)
                 .offset(0, y)
         };
         ZStack::new((row(0), row(1), row(2), row(3), row(4), row(5), row(6)))

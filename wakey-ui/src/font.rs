@@ -69,7 +69,8 @@ impl PrerenderedFont {
     /// a character the font does not have advances by the pixel size (as
     /// in Slint; it draws nothing).
     pub fn advance_of(&self, ch: char) -> u32 {
-        self.glyph(ch).map_or(u32::from(self.px), GlyphInfo::advance)
+        self.glyph(ch)
+            .map_or(u32::from(self.px), GlyphInfo::advance)
     }
 }
 

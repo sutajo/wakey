@@ -3,3 +3,4 @@
 //! shows, set by the app) and a view.
 
 pub mod config_error;
+pub mod name;

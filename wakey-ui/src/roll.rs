@@ -201,8 +201,9 @@ impl RollNode {
         let h = self.size.height as i32;
         let metrics = self.font.vertical_metrics();
         let line = metrics.line_height() as i32;
-        // Centred in the box, as `vertical-alignment: center`.
-        let y0 = self.origin.y + (h - line) / 2;
+        // Centred in the box as Slint's `vertical-alignment: center`: half the
+        // box less half the line, each in whole pixels.
+        let y0 = self.origin.y + h / 2 - line / 2;
         let clip = Rectangle::new(self.origin, self.size);
         let text = |s: &str, dy: i32| buoyant::render::Text {
             origin: Point::new(self.origin.x, y0 + dy),

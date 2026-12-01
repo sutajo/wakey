@@ -58,12 +58,20 @@ pub enum HorizontalAlignment {
     Trailing,
 }
 
+/// wakey patch: half the free space, rounded half away from zero, as
+/// Slint's layouts place an item (fractional, rounded when drawn); upstream
+/// truncates: `(available - content) / 2`.
+const fn centered(available: i32, content: i32) -> i32 {
+    let free = available - content;
+    if free >= 0 { (free + 1) / 2 } else { (free - 1) / 2 }
+}
+
 impl HorizontalAlignment {
     #[must_use]
     pub const fn align(&self, available: i32, content: i32) -> i32 {
         match self {
             Self::Leading => 0,
-            Self::Center => (available - content) / 2,
+            Self::Center => centered(available, content),
             Self::Trailing => available - content,
         }
     }
@@ -86,7 +94,7 @@ impl VerticalAlignment {
     pub const fn align(&self, available: i32, content: i32) -> i32 {
         match self {
             Self::Top => 0,
-            Self::Center => (available - content) / 2,
+            Self::Center => centered(available, content),
             Self::Bottom => available - content,
         }
     }

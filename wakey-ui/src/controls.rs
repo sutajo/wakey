@@ -5,6 +5,7 @@
 use crate::color::Color;
 use crate::font::INTER_40;
 use crate::icon::{IconKind, icon};
+use crate::label::{Align, label};
 use crate::pointer::{Gesture, Pointer};
 use crate::theme::{ACCENT_DARK, OUTLINE, SURFACE, SURFACE_PRESSED, TEXT, TEXT_DIM, TEXT_FAINT};
 use buoyant::if_view;
@@ -119,9 +120,12 @@ where
                 .offset(x, 0)
                 .animated(Animation::ease_out(Duration::from_millis(ms)), x),
             ForEach::<4>::new_horizontal(&INDICES[..n], move |&i: &usize| {
-                Text::new(items[i].clone(), &INTER_40)
-                    .foreground_color(if i == selected { TEXT } else { TEXT_DIM })
-                    .frame_sized(item_w, 88)
+                label(
+                    items[i].clone(),
+                    &INTER_40,
+                    if i == selected { TEXT } else { TEXT_DIM },
+                )
+                .centered_in(item_w, 88)
             }),
         ))
         .with_alignment(Alignment::TopLeading)
@@ -152,7 +156,7 @@ where
             .animated(Animation::ease_out(Duration::from_millis(180)), selected),
         ForEach::<8>::new_vertical(&INDICES[..n], move |&i: &usize| {
             let action = action.clone();
-            let label = crate::text::elide(&INTER_40, &items[i], width - 80).into_owned();
+            let text = crate::text::elide(&INTER_40, &items[i], width - 80).into_owned();
             let chosen = i == selected;
             Button::new(
                 move |s: &mut S| {
@@ -168,12 +172,14 @@ where
                     };
                     ZStack::new((
                         RoundedRectangle::new(44).foreground_color(background),
-                        Text::new(label.clone(), &INTER_40)
-                            .foreground_color(if chosen { TEXT } else { TEXT_DIM })
-                            .padding(Edges::Leading, 40)
-                            .flex_frame()
-                            .with_infinite_max_width()
-                            .with_horizontal_alignment(HorizontalAlignment::Leading),
+                        label(
+                            text.clone(),
+                            &INTER_40,
+                            if chosen { TEXT } else { TEXT_DIM },
+                        )
+                        .size(Some(width - 80), Some(ITEM_H))
+                        .align(Align::Start, Align::Center)
+                        .offset(40, 0),
                     ))
                     .frame_sized(width, ITEM_H)
                 },
@@ -210,7 +216,7 @@ where
             if_view!((icon_kind.is_some()) {
                 icon(icon_kind.unwrap_or(IconKind::Plus), 36).foreground_color(TEXT)
             } else {
-                Text::new(text.clone(), &INTER_40).foreground_color(TEXT)
+                label(text.clone(), &INTER_40, TEXT).centered_in(width, 88)
             }),
         ))
         .frame_sized(width, 88)
@@ -222,7 +228,7 @@ where
 /// label left, a "›" right, what `content` builds over it (the page places
 /// that); acts when touched.
 pub fn card_row<S, A, C, V>(
-    label: String,
+    text: String,
     action: A,
     content: C,
 ) -> impl View<Color, S> + use<S, A, C, V>
@@ -239,8 +245,9 @@ where
         };
         ZStack::new((
             RoundedRectangle::new(28).foreground_color(background),
-            Text::new(label.clone(), &INTER_40)
-                .foreground_color(TEXT)
+            label(text.clone(), &INTER_40, TEXT)
+                .size(None, Some(112))
+                .align(Align::Start, Align::Center)
                 .padding(Edges::Leading, 32)
                 .flex_frame()
                 .with_infinite_max_width()
