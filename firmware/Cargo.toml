@@ -52,9 +52,6 @@ embassy-sync = "0.8"
 embassy-futures = "0.1"
 static_cell = "2.1"
 
-slint = { version = "1.18.1", default-features = false, features = ["compat-1-2", "renderer-software", "unsafe-single-threaded", "libm"] }
-# Path drawing (the icons in `ui/wakey/theme.slint`).
-i-slint-renderer-software = { version = "1.18.1", default-features = false, features = ["path"] }
 heapless = "0.9"
 qrcodegen = "1.8"
 serde_json = "1"
@@ -62,7 +59,6 @@ serde = { version = "1", features = ["derive"] }
 
 [build-dependencies]
 embuild = "0.33.7"
-slint-build = "1.18.1"
 
 [features]
 # Scripted touch gestures after boot and a per-frame trace in the log
@@ -121,11 +117,6 @@ remote_component = { name = "espressif/esp_wifi_remote", version = "==1.6.5" }
 
 # Patched copies; what each changes and when it can go: vendor/README.md.
 [patch.crates-io]
-# Slint's software renderer: glyph fast path, paths in line-by-line mode,
-# opaque rounded rectangles, dithered gradients.
-i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }
-# More dirty rectangles, merged into bands when they share lines.
-i-slint-core = { path = "vendor/i-slint-core" }
 # HTTP client: headers of the previous request deleted on a reused
 # connection, TLS session tickets; the embassy time driver's overflow after
 # 24 h of uptime.

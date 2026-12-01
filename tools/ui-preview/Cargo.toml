@@ -21,8 +21,9 @@ wakey-ui = { path = "../../wakey-ui" }
 [build-dependencies]
 slint-build = "1.18.1"
 
-# The same Slint as the firmware (vendored, with its patches).
+# Slint as the firmware had it (vendored, with its patches; see
+# vendor/README.md): the reference the pages on buoyant are compared with.
 [patch.crates-io]
-i-slint-renderer-software = { path = "../../firmware/vendor/i-slint-renderer-software" }
-i-slint-core = { path = "../../firmware/vendor/i-slint-core" }
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }
+i-slint-core = { path = "vendor/i-slint-core" }
 zune-jpeg = { path = "../../firmware/vendor/zune-jpeg" }

@@ -57,7 +57,7 @@ fn language_chars(dir: &Path) -> String {
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
-    let ttf = manifest.join("../firmware/ui/fonts/Inter-24pt-Medium.ttf");
+    let ttf = manifest.join("fonts/Inter-24pt-Medium.ttf");
     println!("cargo:rerun-if-changed={}", ttf.display());
     let bytes = fs::read(&ttf).unwrap_or_else(|e| panic!("{}: {e}", ttf.display()));
     let font = swash::FontRef::from_index(&bytes, 0).expect("Inter Medium");

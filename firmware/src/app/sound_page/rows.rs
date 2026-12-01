@@ -4,8 +4,8 @@
 
 use super::set_scroll;
 use crate::app::Ctx;
+use crate::app::Page;
 use crate::app::pages::{self, UiState};
-use crate::app::screens::Page;
 use crate::ui::buoyant::{OffscreenScene, SceneState};
 use crate::ui::list_layer::{Buffers, Layout, ListLayer, ListSource, SwipeEnd, SwipePart};
 use crate::ui::screen::Offscreen;
@@ -74,10 +74,7 @@ impl ListSource for SoundRows {
     fn shown(&self) -> bool {
         let s = &self.ctx.sound;
         // Not while the TIDAL tab shows the login.
-        self.ctx
-            .window
-            .upgrade()
-            .is_some_and(|w| w.get_page() == Page::Sound)
+        crate::app::page() == Page::Sound
             && !(s.shown_tab.get() == SoundTab::Tidal && s.tidal_view.get() == TidalView::Login)
     }
 

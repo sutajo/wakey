@@ -10,9 +10,9 @@
 //! (`app::photo_page`), those still being prepared with how far they are.
 //! While it is shown, AirDrop takes photos.
 
+use super::Page;
 use super::background::CHANGE_MIN;
 use super::pages::{self, UiState};
-use super::screens::{AppWindow, Page};
 use super::{Ctx, show_page, texts};
 use crate::airdrop;
 use crate::net::{Status, Wifi};
@@ -80,8 +80,8 @@ pub fn start(ctx: &Rc<Ctx>, shown: Shown, wifi: Wifi) -> Timer {
     timer.start(
         TimerMode::Repeated,
         Duration::from_secs(1),
-        ctx.with(|window, ctx| {
-            if window.get_page() == Page::Settings {
+        ctx.with(|ctx| {
+            if crate::app::page() == Page::Settings {
                 show_tab(ctx, TAB.get());
             }
         }),
@@ -91,18 +91,15 @@ pub fn start(ctx: &Rc<Ctx>, shown: Shown, wifi: Wifi) -> Timer {
 
 /// The clock's cogwheel was touched: the page, on its first tab (as the
 /// alarm list opens at its top).
-pub fn open(window: &AppWindow, ctx: &Ctx) {
+pub fn open(ctx: &Ctx) {
     show_tab(ctx, SettingsTab::Display);
-    show_page(window, ctx, Page::Settings);
+    show_page(ctx, Page::Settings);
 }
 
 /// What the page did.
 pub fn on_action(ctx: &Ctx, action: SettingsAction) {
-    let Some(window) = ctx.window.upgrade() else {
-        return;
-    };
     match action {
-        SettingsAction::Back => show_page(&window, ctx, Page::Clock),
+        SettingsAction::Back => show_page(ctx, Page::Clock),
         SettingsAction::SelectTab(tab) => show_tab(ctx, tab),
         SettingsAction::PhotosToggled(on) => {
             let mut cfg = ctx.background.get();
@@ -114,7 +111,7 @@ pub fn on_action(ctx: &Ctx, action: SettingsAction) {
             cfg.change_min = CHANGE_MIN[i.min(CHANGE_MIN.len() - 1)];
             save(ctx, cfg);
         }
-        SettingsAction::ShowAll => super::photo_page::open(&window, ctx),
+        SettingsAction::ShowAll => super::photo_page::open(ctx),
     }
 }
 

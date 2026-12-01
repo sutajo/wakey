@@ -789,7 +789,9 @@ fn convert_inner<R: ZByteReaderTrait, W: PictureOut>(
                     shrink.line(y, |sums| {
                         let [r, g, b] = sums;
                         for (((p, r), g), b) in line
-                            .chunks_exact(3)
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
                             .zip(&mut r.v)
                             .zip(&mut g.v)
                             .zip(&mut b.v)
@@ -890,7 +892,9 @@ mod tests {
         assert_eq!(out.len(), FILE_BYTES);
         assert_eq!(Header::parse(&out), Some(header));
         let px = out[HEADER_BYTES..HEADER_BYTES + PIXEL_BYTES]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| {
                 let v = u16::from_le_bytes([b[0], b[1]]);
                 let c = |v: u16, bits: u32| ((u32::from(v) * 255) / ((1 << bits) - 1)) as u8;
@@ -1040,8 +1044,10 @@ mod tests {
         let mut differ = 0;
         let mut worst = 0;
         for (a, b) in planes
-            .chunks_exact(2)
-            .zip(bands.chunks_exact(2))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(bands.as_chunks::<2>().0)
             .skip(HEADER_BYTES / 2)
         {
             let (a, b) = (
@@ -1066,7 +1072,9 @@ mod tests {
 
     fn pixels(file: &[u8]) -> Vec<[u16; 3]> {
         file[HEADER_BYTES..HEADER_BYTES + PIXEL_BYTES]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|b| {
                 let v = u16::from_le_bytes([b[0], b[1]]);
                 [v >> 11, (v >> 5) & 63, v & 31]

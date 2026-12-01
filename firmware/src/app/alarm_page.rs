@@ -4,9 +4,9 @@
 //! changes; saving hands the draft to [`AlarmClock::save`] (written to
 //! `config.json`, then in effect), cancelling drops it.
 
+use super::Page;
 use super::alarm::AlarmClock;
 use super::pages::{self, UiState};
-use super::screens::{AppWindow, Page};
 use super::{Ctx, alarm_list, name_page, show_page, sound_page, texts};
 use crate::clock;
 use wakey_core::alarm::AlarmConfig;
@@ -15,7 +15,7 @@ use wakey_ui::pages::alarm::{AlarmAction, AlarmLabels};
 use wakey_ui::wheel::WheelState;
 
 /// Shows the page for `cfg` (id 0: a new alarm).
-pub fn open(window: &AppWindow, ctx: &Ctx, cfg: AlarmConfig) {
+pub fn open(ctx: &Ctx, cfg: AlarmConfig) {
     // The wheels click: the speaker starts now, not at the first click.
     ctx.click.wake();
     // Wi-Fi up and the TIDAL playlist synced before the sound page opens.
@@ -33,7 +33,7 @@ pub fn open(window: &AppWindow, ctx: &Ctx, cfg: AlarmConfig) {
     *ctx.original.borrow_mut() = (cfg.id != 0).then(|| cfg.clone());
     *ctx.draft.borrow_mut() = cfg;
     fill(ctx);
-    show_page(window, ctx, Page::Alarm);
+    show_page(ctx, Page::Alarm);
 }
 
 /// Everything derived from the draft: name, sound, volume, "Rings in".
@@ -75,7 +75,7 @@ pub fn changed(ctx: &Ctx) -> bool {
 
 /// Save (alarm and sound page): saves the draft, switched on, and shows
 /// the list; an error stays on the alarm page.
-pub fn save(window: &AppWindow, ctx: &Ctx) {
+pub fn save(ctx: &Ctx) {
     // Saving a changed alarm means it should ring: switched on.
     let cfg = AlarmConfig {
         enabled: true,
@@ -87,14 +87,14 @@ pub fn save(window: &AppWindow, ctx: &Ctx) {
     match result {
         Ok(()) => {
             alarm_list::refresh(&ctx.alarm.borrow());
-            show_page(window, ctx, Page::AlarmList);
+            show_page(ctx, Page::AlarmList);
         }
         Err(e) => {
             log::error!("alarm page: saving: {e}");
             fill(ctx);
             let error = texts::get().alarm.save_failed.clone();
             pages::post(move |s: &mut UiState| s.alarm.error = error);
-            show_page(window, ctx, Page::Alarm);
+            show_page(ctx, Page::Alarm);
         }
     }
 }
@@ -119,9 +119,6 @@ pub fn start() {
 /// What the page did; `(hour, minute)` the wheels' time then (the rows in
 /// their middle, also while one still turns).
 pub fn on_action(ctx: &Ctx, action: AlarmAction, (hour, minute): (u8, u8)) {
-    let Some(window) = ctx.window.upgrade() else {
-        return;
-    };
     {
         let mut cfg = ctx.draft.borrow_mut();
         cfg.hour = hour.min(23);
@@ -136,10 +133,10 @@ pub fn on_action(ctx: &Ctx, action: AlarmAction, (hour, minute): (u8, u8)) {
             }
             fill(ctx);
         }
-        AlarmAction::EditName => name_page::open(&window, ctx),
-        AlarmAction::OpenSound => sound_page::open(&window, ctx),
-        AlarmAction::Cancel => show_page(&window, ctx, Page::AlarmList),
-        AlarmAction::Save => save(&window, ctx),
+        AlarmAction::EditName => name_page::open(ctx),
+        AlarmAction::OpenSound => sound_page::open(ctx),
+        AlarmAction::Cancel => show_page(ctx, Page::AlarmList),
+        AlarmAction::Save => save(ctx),
     }
 }
 

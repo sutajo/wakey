@@ -2,10 +2,8 @@
 //! the pages' fixed labels, and what the services report, in words. The
 //! services report types; details are in the log.
 
-use super::screens::{AppWindow, Labels, Lang};
 use crate::net::Unavailable;
 use crate::tidal::Problem;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::sync::OnceLock;
 use wakey_core::alarm::Sound;
 use wakey_core::lang::{Language, Texts, fill};
@@ -23,25 +21,6 @@ pub fn init(language: Language) {
 /// The texts of the configured language.
 pub fn get() -> &'static Texts {
     TEXTS.get_or_init(|| Language::default().texts())
-}
-
-/// Gives `window` the fixed texts (each window has its own globals).
-pub fn apply(window: &AppWindow) {
-    fn strings(texts: &[String]) -> ModelRc<SharedString> {
-        let texts: Vec<SharedString> = texts.iter().map(SharedString::from).collect();
-        ModelRc::new(VecModel::from(texts))
-    }
-    fn rows(rows: &[Vec<String>]) -> ModelRc<ModelRc<SharedString>> {
-        let rows: Vec<_> = rows.iter().map(|row| strings(row)).collect();
-        ModelRc::new(VecModel::from(rows))
-    }
-    let texts = get();
-    let lang = window.global::<Lang>();
-    lang.set_labels(wakey_core::slint_labels!(Labels, texts.labels));
-    lang.set_weekdays(strings(&texts.weekdays_short));
-    let (lower, upper) = texts.keyboard_rows();
-    lang.set_keys_lower(rows(&lower));
-    lang.set_keys_upper(rows(&upper));
 }
 
 /// The title shown for `sound` (the alarm page's sound row).

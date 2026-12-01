@@ -6,9 +6,9 @@
 //! changed (a seconds tick: the seconds). The ringing controls are on this
 //! screen too: a tap snoozes, holding the stop button for 1.5 s stops.
 
+use super::Page;
 use super::alarm::View;
 use super::pages::{self, UiState};
-use super::screens::{AppWindow, Page};
 use super::{Ctx, alarm_list, settings_page, show_page, texts};
 use crate::audio::uac::UsbAudio;
 use crate::clock;
@@ -68,7 +68,7 @@ struct Shown {
 
 /// Fills the screen now and then every second. When the alarm rings, the
 /// clock page is shown.
-pub fn start(window: &AppWindow, ctx: &Rc<Ctx>, speaker: UsbAudio, wifi: Wifi) -> Ticker {
+pub fn start(ctx: &Rc<Ctx>, speaker: UsbAudio, wifi: Wifi) -> Ticker {
     let l = &texts::get().labels;
     let labels = ClockLabels {
         stop_hint: l.stop_hint.clone(),
@@ -78,11 +78,7 @@ pub fn start(window: &AppWindow, ctx: &Rc<Ctx>, speaker: UsbAudio, wifi: Wifi) -
     let alarm = ctx.alarm.clone();
     let refresh: Rc<dyn Fn()> = {
         let ctx = ctx.clone();
-        Rc::new(move || {
-            if let Some(window) = ctx.window.upgrade() {
-                update(&window, &ctx, &speaker, &wifi);
-            }
-        })
+        Rc::new(move || update(&ctx, &speaker, &wifi))
     };
     REFRESH.with(|r| *r.borrow_mut() = Some(refresh.clone()));
     let tick = move || {
@@ -105,7 +101,7 @@ pub fn start(window: &AppWindow, ctx: &Rc<Ctx>, speaker: UsbAudio, wifi: Wifi) -
     Ticker {
         _align: align,
         _every_second: every_second,
-        _sky_demo: cfg!(feature = "sky-demo").then(|| sky_demo(window, ctx.location)),
+        _sky_demo: cfg!(feature = "sky-demo").then(|| sky_demo(ctx.location)),
     }
 }
 
@@ -119,9 +115,6 @@ fn alarm_input(ctx: &Ctx, input: Input) {
 
 /// What the page did.
 pub fn on_action(ctx: &Ctx, action: ClockAction) {
-    let Some(window) = ctx.window.upgrade() else {
-        return;
-    };
     match action {
         ClockAction::Tap => COG.with(|t| {
             t.start(TimerMode::SingleShot, COG_SHOWN, || {
@@ -130,32 +123,28 @@ pub fn on_action(ctx: &Ctx, action: ClockAction) {
         }),
         ClockAction::Snooze => alarm_input(ctx, Input::Snooze),
         ClockAction::StopHeld(true) => {
-            let weak = ctx.window.clone();
             let alarm = ctx.alarm.clone();
             STOP.with(|t| {
                 t.start(TimerMode::SingleShot, STOP_HOLD, move || {
-                    if weak.upgrade().is_some() {
-                        alarm.borrow_mut().input(Input::Stop);
-                        if let Some(refresh) = REFRESH.with(|r| r.borrow().clone()) {
-                            refresh();
-                        }
+                    alarm.borrow_mut().input(Input::Stop);
+                    if let Some(refresh) = REFRESH.with(|r| r.borrow().clone()) {
+                        refresh();
                     }
                 });
             });
         }
         ClockAction::StopHeld(false) => STOP.with(Timer::stop),
-        ClockAction::OpenAlarm => alarm_list::open(&window, ctx),
-        ClockAction::OpenSettings => settings_page::open(&window, ctx),
+        ClockAction::OpenAlarm => alarm_list::open(ctx),
+        ClockAction::OpenSettings => settings_page::open(ctx),
     }
 }
 
 /// One real minute for the whole of today, the sun as over `place`: the sky
 /// steps every 200 ms (~5 minutes of the day), the bottom line shows that
 /// time and the sun's elevation.
-fn sky_demo(window: &AppWindow, place: sky::Location) -> Timer {
+fn sky_demo(place: sky::Location) -> Timer {
     const DAY_IN: Duration = Duration::from_secs(60);
     const STEP: Duration = Duration::from_millis(200);
-    let _ = window;
     let start = Instant::now();
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, STEP, move || {
@@ -203,7 +192,7 @@ pub fn sky_middle() -> u16 {
 }
 
 /// Brings the screen up to the current time and the alarm's state.
-fn update(window: &AppWindow, ctx: &Ctx, speaker: &UsbAudio, wifi: &Wifi) {
+fn update(ctx: &Ctx, speaker: &UsbAudio, wifi: &Wifi) {
     let now = clock::moment();
     let t = now.local;
     // The sky changes at most once a minute (a whole-screen repaint): it is
@@ -213,8 +202,8 @@ fn update(window: &AppWindow, ctx: &Ctx, speaker: &UsbAudio, wifi: &Wifi) {
         set_sky(ctx.location, now.unix - now.unix.rem_euclid(60));
     }
     let view = ctx.alarm.borrow().view();
-    if matches!(view, View::Ringing { .. }) && window.get_page() != Page::Clock {
-        show_page(window, ctx, Page::Clock);
+    if matches!(view, View::Ringing { .. }) && crate::app::page() != Page::Clock {
+        show_page(ctx, Page::Clock);
     }
     let (phase, snoozes_left) = match view {
         View::Idle { .. } => (AlarmPhase::Idle, 0),

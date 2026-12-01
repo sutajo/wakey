@@ -7,9 +7,9 @@
 //! draws the still list. The rows and the scroll position are kept here,
 //! where the layer reads them, and posted to the page.
 
+use super::Page;
 use super::alarm::AlarmClock;
 use super::pages::{self, UiState};
-use super::screens::{AppWindow, Page};
 use super::{Ctx, alarm_page, show_page, texts};
 use crate::ui::buoyant::{OffscreenScene, SceneState};
 use crate::ui::list_layer::{Layout, ListLayer, ListSource, SwipeEnd, SwipePart};
@@ -68,11 +68,11 @@ fn set_scroll(scroll: i32) {
 }
 
 /// The clock's alarm line was touched: the list, at its top.
-pub fn open(window: &AppWindow, ctx: &Ctx) {
+pub fn open(ctx: &Ctx) {
     refresh(&ctx.alarm.borrow());
     show_error(String::new());
     set_scroll(0);
-    show_page(window, ctx, Page::AlarmList);
+    show_page(ctx, Page::AlarmList);
 }
 
 /// Gives the page its words.
@@ -98,16 +98,13 @@ fn row_labels() -> RowLabels {
 
 /// What the page did.
 pub fn on_action(ctx: &Ctx, action: ListAction) {
-    let Some(window) = ctx.window.upgrade() else {
-        return;
-    };
     match action {
-        ListAction::Back => show_page(&window, ctx, Page::Clock),
-        ListAction::Add => alarm_page::open(&window, ctx, AlarmConfig::default()),
+        ListAction::Back => show_page(ctx, Page::Clock),
+        ListAction::Add => alarm_page::open(ctx, AlarmConfig::default()),
         ListAction::Open(id) => {
             let cfg = ctx.alarm.borrow().get(id).cloned();
             if let Some(cfg) = cfg {
-                alarm_page::open(&window, ctx, cfg);
+                alarm_page::open(ctx, cfg);
             }
         }
         ListAction::Toggle(id, on) => {
@@ -214,10 +211,7 @@ impl Rows {
 
 impl ListSource for Rows {
     fn shown(&self) -> bool {
-        self.ctx
-            .window
-            .upgrade()
-            .is_some_and(|w| w.get_page() == Page::AlarmList)
+        crate::app::page() == Page::AlarmList
     }
 
     fn rows(&self) -> usize {

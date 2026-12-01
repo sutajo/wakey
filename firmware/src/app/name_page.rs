@@ -2,14 +2,14 @@
 //! on-screen keyboard for the draft alarm's name. The keys only report;
 //! the text is edited here (its length limit, a capital at the start).
 
+use super::Page;
 use super::pages::{self, UiState};
-use super::screens::{AppWindow, Page};
 use super::{Ctx, alarm_page, show_page, texts};
 use wakey_core::alarm::NAME_MAX;
 use wakey_ui::pages::name::{NameAction, NameLabels, NameState};
 
 /// Shows the keyboard for the draft's name.
-pub fn open(window: &AppWindow, ctx: &Ctx) {
+pub fn open(ctx: &Ctx) {
     let name = ctx.draft.borrow().name.clone();
     *ctx.name.borrow_mut() = name.clone();
     let texts = texts::get();
@@ -30,7 +30,7 @@ pub fn open(window: &AppWindow, ctx: &Ctx) {
         actions: Vec::new(),
     };
     pages::post(move |s: &mut UiState| s.name = state);
-    show_page(window, ctx, Page::Name);
+    show_page(ctx, Page::Name);
 }
 
 /// Shows the name as typed so far, and whether the next letter is a capital.
@@ -44,9 +44,6 @@ fn show(text: &str, shift: bool) {
 
 /// What a key did.
 pub fn on_action(ctx: &Ctx, action: NameAction) {
-    let Some(window) = ctx.window.upgrade() else {
-        return;
-    };
     match action {
         NameAction::Key(key) => {
             let mut name = ctx.name.borrow_mut();
@@ -68,8 +65,8 @@ pub fn on_action(ctx: &Ctx, action: NameAction) {
             let name = ctx.name.borrow().trim().to_string();
             ctx.draft.borrow_mut().name = name;
             alarm_page::fill(ctx);
-            show_page(&window, ctx, Page::Alarm);
+            show_page(ctx, Page::Alarm);
         }
-        NameAction::Cancel => show_page(&window, ctx, Page::Alarm),
+        NameAction::Cancel => show_page(ctx, Page::Alarm),
     }
 }

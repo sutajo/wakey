@@ -17,8 +17,8 @@ mod airdrop;
 mod rows;
 mod tidal;
 
+use super::Page;
 use super::pages::{self, UiState};
-use super::screens::{AppWindow, Page};
 use super::{Ctx, alarm_page, show_page, texts};
 use crate::sounds::{self, SoundFile};
 use crate::tidal::TrackStatus;
@@ -89,7 +89,7 @@ fn with_ctx(f: impl FnOnce(&Ctx)) {
 }
 
 /// Shows the page for the draft.
-pub fn open(window: &AppWindow, ctx: &Ctx) {
+pub fn open(ctx: &Ctx) {
     *ctx.sound.files.borrow_mut() = sounds::list();
     let (tab, volume, fade) = {
         let cfg = ctx.draft.borrow();
@@ -128,7 +128,7 @@ pub fn open(window: &AppWindow, ctx: &Ctx) {
     s.marquee_at.set(None);
     s.marquee_timer
         .start(TimerMode::Repeated, MARQUEE_STEP, || with_ctx(marquee_step));
-    show_page(window, ctx, Page::Sound);
+    show_page(ctx, Page::Sound);
 }
 
 /// The page is left (`super::show_page`): TIDAL's tab and AirDrop close,
@@ -341,15 +341,12 @@ pub fn start(ctx: &Rc<Ctx>) {
 
 /// What the page did.
 pub fn on_action(ctx: &Ctx, action: SoundAction) {
-    let Some(window) = ctx.window.upgrade() else {
-        return;
-    };
     match action {
         SoundAction::Back => {
             alarm_page::fill(ctx);
-            show_page(&window, ctx, Page::Alarm);
+            show_page(ctx, Page::Alarm);
         }
-        SoundAction::Save => alarm_page::save(&window, ctx),
+        SoundAction::Save => alarm_page::save(ctx),
         SoundAction::SelectTab(tab) => {
             // The highlight slides now; the list changes when it has
             // arrived (its repaint would stall the slide). Both lists are

@@ -432,23 +432,6 @@ mod tests {
     }
 
     #[test]
-    fn the_font_has_every_character() {
-        // Slint embeds ASCII and the characters of the UI's string
-        // literals; anything else draws as a blob.
-        let ui = include_str!("../../firmware/ui/wakey.slint");
-        for language in Language::ALL {
-            for (path, text) in all_strings(language) {
-                for c in text.chars().filter(|c| !c.is_ascii()) {
-                    assert!(
-                        ui.contains(c),
-                        "{language:?}: {path}: '{c}' is not in wakey.slint's glyph list"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
     fn keyboard_rows_fit_the_page() {
         for language in Language::ALL {
             let (lower, upper) = texts(language).keyboard_rows();

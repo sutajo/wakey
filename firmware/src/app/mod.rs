@@ -4,9 +4,8 @@
 //!
 //! Start-up order: board → clock from the RTC → config from the SD card →
 //! Wi-Fi thread → player and built-in speaker → touch thread → USB audio
-//! thread → alarm → UI → light meter → render loop. The UI is defined in
-//! `ui/wakey.slint` (one window, one page at a time); each page has its
-//! view model here.
+//! thread → alarm → UI → light meter → render loop. The pages are
+//! `wakey-ui`'s (one at a time, `pages`); each has its view model here.
 
 mod alarm;
 mod alarm_list;
@@ -32,29 +31,25 @@ use crate::board::ioexp::Pin;
 use crate::display::ppa::PpaRotator;
 use crate::ui::list_layer::SharedLayers;
 use crate::ui::timer::{Timer, TimerMode};
-use crate::ui::{dim, input, platform, render_loop, rgb565, transition};
+use crate::ui::{dim, input, render_loop, transition};
 use crate::{airdrop, ambient, clock, config, net, runtime, tidal};
 use alarm::AlarmClock;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
-use slint::ComponentHandle;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 use wakey_core::alarm::AlarmConfig;
 
-/// Components generated from `ui/wakey.slint` (see `build.rs`).
-mod screens {
-    include!(concat!(env!("OUT_DIR"), "/wakey.rs"));
+pub use pages::Page;
+
+thread_local! {
+    /// The page shown (or sliding in).
+    static PAGE: Cell<Page> = const { Cell::new(Page::Clock) };
 }
 
-use screens::{AppWindow, Page};
-
-/// A window with the language's texts: the screen's, or one that renders
-/// rows offscreen.
-fn new_window() -> AppWindow {
-    let window = AppWindow::new().expect("UI window");
-    texts::apply(&window);
-    window
+/// The page shown (or sliding in).
+fn page() -> Page {
+    PAGE.get()
 }
 
 /// How deep a page is: going deeper slides the new page in from the
@@ -74,11 +69,11 @@ fn depth(page: Page) -> u8 {
 /// settings come from the right of the clock and go back there. Leaving the
 /// sound page ends what it runs (TIDAL, AirDrop, a preview), whatever made
 /// it go: its buttons, the idle timeout, an alarm ringing.
-fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
+fn show_page(ctx: &Ctx, page: Page) {
     use transition::Direction;
     // A Wi-Fi session for TIDAL stays up while an alarm is edited.
     tidal::set_editing(matches!(page, Page::Alarm | Page::Sound | Page::Name));
-    let from = window.get_page();
+    let from = self::page();
     if from == page {
         return;
     }
@@ -118,18 +113,16 @@ fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
     let background = if page == Page::Clock {
         clock_screen::sky_middle()
     } else {
-        rgb565(window.global::<screens::Theme>().get_background())
+        wakey_ui::theme::BACKGROUND.rgb565()
     };
     transition::set_background(background);
     transition::request(direction);
-    // A page moved to buoyant is shown by it (`pages::AppScreen`).
+    PAGE.set(page);
     pages::set_page(page);
-    window.set_page(page);
 }
 
 /// What the settings pages share.
 pub struct Ctx {
-    window: slint::Weak<AppWindow>,
     alarm: Rc<RefCell<AlarmClock>>,
     /// Where the clock stands, for the sky.
     location: wakey_core::sky::Location,
@@ -153,14 +146,10 @@ pub struct Ctx {
 }
 
 impl Ctx {
-    /// A callback that runs `f` with the window and the context.
-    fn with(self: &Rc<Self>, f: fn(&AppWindow, &Ctx)) -> impl Fn() + 'static {
+    /// A callback that runs `f` with the context.
+    fn with(self: &Rc<Self>, f: fn(&Ctx)) -> impl Fn() + 'static {
         let ctx = self.clone();
-        move || {
-            if let Some(window) = ctx.window.upgrade() {
-                f(&window, &ctx);
-            }
-        }
+        move || f(&ctx)
     }
 }
 
@@ -226,11 +215,7 @@ async fn app(
     )));
 
     let mut rot = PpaRotator::new().expect("PPA");
-    let window = platform::init();
-    let ui = new_window();
-    ui.show().expect("show");
     let ctx = Rc::new(Ctx {
-        window: ui.as_weak(),
         alarm: alarm.clone(),
         location: config.location,
         draft: RefCell::new(AlarmConfig::default()),
@@ -261,16 +246,14 @@ async fn app(
     sound_page::start(&ctx);
     photo_page::start(&ctx);
     let _idle = close_when_idle(&ctx);
-    let _dim = repaint_when_dimmed(&ui);
     let _power = power::start(
-        &ui,
         config.power.clone(),
         alarm.clone(),
         i2c.clone(),
         speaker.clone(),
     );
     let _settings = settings_page::start(&ctx, shown, wifi.clone());
-    let _ticker = clock_screen::start(&ui, &ctx, speaker, wifi);
+    let _ticker = clock_screen::start(&ctx, speaker, wifi);
     // Photos converted in the background; shown instead of the sky.
     #[cfg(feature = "photo-demo")]
     {
@@ -281,7 +264,7 @@ async fn app(
         });
     }
     crate::photos::start();
-    let _background = background::start(&ui, &ctx);
+    let _background = background::start(&ctx);
 
     // The light meter owns the backlight: full at first, then the room's.
     let screen = ambient::Screen {
@@ -304,16 +287,14 @@ async fn app(
     crate::taskstats::start();
     #[cfg(feature = "ui-bench")]
     spawner.spawn(bench::run().unwrap());
-    // Slint's window, and the pages that have moved to buoyant; the page it
-    // starts on (the clock) is shown by whichever has it.
-    pages::set_page(ui.get_page());
-    let screen = pages::AppScreen::new(window, pages::view, ctx.clone());
+    // The pages, starting on the clock.
+    pages::set_page(Page::Clock);
+    let screen = pages::AppScreen::new(pages::view, ctx.clone());
     render_loop::run(screen, display, &mut rot, Some(&mut list)).await
 }
 
 /// `config.json` is broken: says so on screen and goes no further (no
-/// alarms, no Wi-Fi, nothing written). The page is buoyant's (`wakey-ui`);
-/// nothing of Slint runs.
+/// alarms, no Wi-Fi, nothing written).
 async fn config_error(
     display: crate::display::Display,
     mut backlight: crate::board::Backlight,
@@ -332,22 +313,6 @@ async fn config_error(
     render_loop::run(screen, display, &mut rot, None).await
 }
 
-/// Repaints the whole window when the pixel dimming changes (the light
-/// meter switches it from its own thread: `ui::dim`).
-fn repaint_when_dimmed(window: &AppWindow) -> Timer {
-    let weak = window.as_weak();
-    let mut seen = dim::epoch();
-    let timer = Timer::default();
-    timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
-        if dim::changed_since(&mut seen)
-            && let Some(window) = weak.upgrade()
-        {
-            window.set_repaint_all(!window.get_repaint_all());
-        }
-    });
-    timer
-}
-
 /// Settings pages go back to the clock after this long without a touch.
 const IDLE_CLOSE: Duration = Duration::from_secs(60);
 /// On the sound page: TIDAL downloads and AirDrop take their time.
@@ -361,8 +326,8 @@ fn close_when_idle(ctx: &Rc<Ctx>) -> Timer {
     timer.start(
         TimerMode::Repeated,
         Duration::from_secs(5),
-        ctx.with(|window, ctx| {
-            let page = window.get_page();
+        ctx.with(|ctx| {
+            let page = page();
             if page == Page::Clock {
                 return;
             }
@@ -387,7 +352,7 @@ fn close_when_idle(ctx: &Rc<Ctx>) -> Timer {
                     "ui: back to the clock after {} s without a touch",
                     limit.as_secs()
                 );
-                show_page(window, ctx, Page::Clock);
+                show_page(ctx, Page::Clock);
             } else if page == Page::Alarm {
                 alarm_page::fill(ctx);
                 // Keeps the speaker on while the wheels are shown.

@@ -36,6 +36,8 @@ lyon_path = "=1.0.19"
 
 [dev-dependencies]
 png = "0.17"
+# Reads the languages' texts (`tests/fonts.rs`).
+serde_json = "1"
 
 [lints.rust]
 unsafe_code = "forbid"

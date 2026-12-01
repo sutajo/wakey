@@ -11,13 +11,12 @@
 //! from a list's page, the photo is loaded before the slide starts
 //! ([`before_clock`]), so the clock comes in with it, not with the sky.
 
+use super::Page;
 use super::pages::{self, UiState};
-use super::screens::{AppWindow, Page};
 use super::{Ctx, clock_screen};
 use crate::ui::timer::{Timer, TimerMode};
 use crate::ui::{backdrop, power};
 use crate::{clock, photos};
-use slint::ComponentHandle;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -77,7 +76,7 @@ pub struct Background {
     _fade: Rc<Timer>,
 }
 
-pub fn start(window: &AppWindow, ctx: &Rc<Ctx>) -> Background {
+pub fn start(ctx: &Rc<Ctx>) -> Background {
     let state = Rc::new(RefCell::new(State {
         pictures: Vec::new(),
         version: None,
@@ -89,11 +88,9 @@ pub fn start(window: &AppWindow, ctx: &Rc<Ctx>) -> Background {
     STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
     let fade = Rc::new(Timer::default());
     let tick = Timer::default();
-    let (weak, ctx, fade_timer) = (window.as_weak(), ctx.clone(), fade.clone());
+    let (ctx, fade_timer) = (ctx.clone(), fade.clone());
     tick.start(TimerMode::Repeated, Duration::from_millis(250), move || {
-        if let Some(window) = weak.upgrade() {
-            self::tick(&window, &ctx, &state, &fade_timer);
-        }
+        self::tick(&ctx, &state, &fade_timer);
     });
     Background {
         _tick: tick,
@@ -174,12 +171,12 @@ pub fn before_clock(ctx: &Ctx) {
     }
 }
 
-fn tick(window: &AppWindow, ctx: &Rc<Ctx>, state: &Rc<RefCell<State>>, timer: &Rc<Timer>) {
+fn tick(ctx: &Rc<Ctx>, state: &Rc<RefCell<State>>, timer: &Rc<Timer>) {
     let mut st = state.borrow_mut();
     refresh(&mut st);
     let on = ctx.background.get().photos && !st.pictures.is_empty();
     st.on = on;
-    let page = window.get_page();
+    let page = crate::app::page();
     let on_clock = page == Page::Clock;
     // Kept over the settings too (they need no list): back on the clock,
     // the photo is there at once.
@@ -201,7 +198,7 @@ fn tick(window: &AppWindow, ctx: &Rc<Ctx>, state: &Rc<RefCell<State>>, timer: &R
             if on_clock && backdrop::shown().is_some() {
                 // Photos switched off on the clock page: the sky comes back.
                 clock_screen::set_sky(ctx.location, minute_now());
-                begin(window, &mut st, state, timer, Fade::Out);
+                begin(&mut st, state, timer, Fade::Out);
             } else {
                 // Nothing behind the page any more (another page took the
                 // ring): the sky at once.
@@ -218,14 +215,14 @@ fn tick(window: &AppWindow, ctx: &Rc<Ctx>, state: &Rc<RefCell<State>>, timer: &R
         None => {
             if backdrop::prepare(&current) && backdrop::show(&current) {
                 st.since = Instant::now();
-                begin(window, &mut st, state, timer, Fade::In);
+                begin(&mut st, state, timer, Fade::In);
             }
         }
         // The photo shown was deleted.
         Some(shown) if !st.pictures.contains(&shown) => {
             if backdrop::prepare(&current) && backdrop::show(&current) {
                 st.since = Instant::now();
-                begin(window, &mut st, state, timer, Fade::Cross);
+                begin(&mut st, state, timer, Fade::Cross);
             }
         }
         Some(_) if n > 1 => {
@@ -237,7 +234,7 @@ fn tick(window: &AppWindow, ctx: &Rc<Ctx>, state: &Rc<RefCell<State>>, timer: &R
                 st.index = (st.index + 1) % n;
                 st.since = Instant::now();
                 log::info!("background: next photo {}", next.display());
-                begin(window, &mut st, state, timer, Fade::Cross);
+                begin(&mut st, state, timer, Fade::Cross);
             }
         }
         Some(_) => {}
@@ -251,21 +248,12 @@ fn minute_now() -> i64 {
 }
 
 /// Starts a fade, stepped by `timer` until [`FADE`] is over.
-fn begin(
-    window: &AppWindow,
-    st: &mut State,
-    state: &Rc<RefCell<State>>,
-    timer: &Rc<Timer>,
-    kind: Fade,
-) {
+fn begin(st: &mut State, state: &Rc<RefCell<State>>, timer: &Rc<Timer>, kind: Fade) {
     st.fade = Some((kind, Instant::now()));
-    let (weak, state) = (window.as_weak(), state.clone());
+    let state = state.clone();
     let me = Rc::downgrade(timer);
     // Faster than the frames come: each step is the frame's own time.
     timer.start(TimerMode::Repeated, Duration::from_millis(30), move || {
-        if weak.upgrade().is_none() {
-            return;
-        }
         let mut st = state.borrow_mut();
         let Some((kind, started)) = st.fade else {
             return;

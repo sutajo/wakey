@@ -10,15 +10,14 @@
 //! rings (it needs a few seconds to boot and enumerate) and on the alarm
 //! pages (sound previews). Not on the clock page, awake or not.
 
+use super::Page;
 use super::alarm::{AlarmClock, View};
-use super::screens::{AppWindow, Page};
 use crate::ambient;
 use crate::audio::uac::UsbAudio;
 use crate::board::i2c::SharedI2c;
 use crate::board::ina226;
 use crate::ui::timer::{Timer, TimerMode};
 use crate::ui::{input, power};
-use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -30,20 +29,17 @@ const USB_LEAD_S: i64 = 60;
 /// Starts the check, twice a second, that puts the display to sleep, wakes
 /// it and switches the USB-A port.
 pub fn start(
-    window: &AppWindow,
     cfg: PowerConfig,
     alarm: Rc<RefCell<AlarmClock>>,
     bus: SharedI2c,
     usb: UsbAudio,
 ) -> Timer {
-    let weak = window.as_weak();
     // The battery reading is an I2C transfer: every 5 s is plenty.
     let mut ticks = 0u32;
     let mut on_battery = false;
     let mut usb_on = true;
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(500), move || {
-        let Some(window) = weak.upgrade() else { return };
         ticks = ticks.wrapping_add(1);
         if cfg!(feature = "sleep-cycle-test") {
             // Every 8 s.
@@ -71,7 +67,10 @@ pub fn start(
         };
         let ringing = matches!(alarm.borrow().view(), View::Ringing { .. });
         #[cfg(feature = "debug-overlay")]
-        window.set_debug_text(debug_text(&cfg, allowed, ringing, window.get_page()).into());
+        {
+            let text = debug_text(&cfg, allowed, ringing, crate::app::page());
+            super::pages::post(move |s| s.debug_text = text);
+        }
         let soon = alarm
             .borrow()
             .secs_to_ring()
@@ -80,7 +79,7 @@ pub fn start(
         // none.
         let usb_wanted = soon
             || !matches!(
-                window.get_page(),
+                crate::app::page(),
                 Page::Clock | Page::Settings | Page::Photos
             );
         if usb_wanted != usb_on {
@@ -105,7 +104,7 @@ pub fn start(
             }
         } else if allowed
             && !ringing
-            && window.get_page() == Page::Clock
+            && crate::app::page() == Page::Clock
             && input::idle().as_secs() >= u64::from(cfg.sleep_after_s)
         {
             power::sleep();

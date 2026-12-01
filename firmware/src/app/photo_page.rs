@@ -13,8 +13,8 @@
 //! the layer blends them in ([`ListSource::framed`]), so a tap does not
 //! render a row again.
 
+use super::Page;
 use super::pages::{self, UiState};
-use super::screens::{AppWindow, Page};
 use super::{Ctx, background, show_page, texts};
 use crate::photos::{self, EntryState};
 use crate::ui::buoyant::{OffscreenScene, SceneState};
@@ -101,7 +101,7 @@ pub struct PhotoPageState {
 
 /// Shows the grid, at its top, nothing selected (AirDrop stays on, as on
 /// the Photos tab).
-pub fn open(window: &AppWindow, ctx: &Ctx) {
+pub fn open(ctx: &Ctx) {
     // The Photos tab's strip is not needed here: its memory is.
     super::settings_page::drop_strip();
     ctx.photos.selected.borrow_mut().clear();
@@ -110,7 +110,7 @@ pub fn open(window: &AppWindow, ctx: &Ctx) {
     set_confirming(ctx, false, String::new());
     refresh(ctx);
     airdrop::set_wanted(true);
-    show_page(window, ctx, Page::Photos);
+    show_page(ctx, Page::Photos);
 }
 
 /// The grid is left: the row view's thumbnails (~0.5 MB) are freed.
@@ -131,8 +131,8 @@ pub fn start(ctx: &Rc<Ctx>) {
     ctx.photos.timer.start(
         TimerMode::Repeated,
         Duration::from_millis(500),
-        ctx.with(|window, ctx| {
-            if window.get_page() == Page::Photos {
+        ctx.with(|ctx| {
+            if crate::app::page() == Page::Photos {
                 refresh(ctx);
             }
         }),
@@ -150,11 +150,8 @@ fn set_confirming(ctx: &Ctx, on: bool, question: String) {
 
 /// What the page did.
 pub fn on_action(ctx: &Ctx, action: PhotosAction) {
-    let Some(window) = ctx.window.upgrade() else {
-        return;
-    };
     match action {
-        PhotosAction::Back => show_page(&window, ctx, Page::Settings),
+        PhotosAction::Back => show_page(ctx, Page::Settings),
         PhotosAction::Delete => {
             let n = ctx.photos.selected.borrow().len();
             if n == 0 {
@@ -432,11 +429,7 @@ impl PhotoRows {
 
 impl ListSource for PhotoRows {
     fn shown(&self) -> bool {
-        let shown = self
-            .ctx
-            .window
-            .upgrade()
-            .is_some_and(|w| w.get_page() == Page::Photos);
+        let shown = crate::app::page() == Page::Photos;
         if !shown && self.ctx.photos.release.replace(false) {
             self.release();
         }

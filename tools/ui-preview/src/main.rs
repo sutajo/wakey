@@ -785,7 +785,9 @@ fn photo_picture(jpeg: Option<&Path>) -> Vec<Rgb565Pixel> {
     );
     let (w, h) = (usize::from(header.width), usize::from(header.height));
     for (i, px) in bytes[photo::HEADER_BYTES..photo::HEADER_BYTES + photo::PIXEL_BYTES]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .enumerate()
     {
         let (x, y) = photo::upright(header.orientation, w, h, i % w, i / w);
