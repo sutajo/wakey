@@ -50,6 +50,7 @@ const NAME_DONE: (f32, f32) = (1136.0, 64.0);
 /// settings' Photos tab and "‹ Clock" there.
 const CLOCK_FACE: (f32, f32) = (640.0, 300.0);
 const COGWHEEL: (f32, f32) = (1210.0, 68.0);
+const WIFI_TAB: (f32, f32) = (200.0, 280.0);
 const PHOTOS_TAB: (f32, f32) = (200.0, 376.0);
 const SETTINGS_BACK: (f32, f32) = (140.0, 64.0);
 /// The Photos tab's "Show all"; in the photo grid the first tile, "Delete",
@@ -113,7 +114,10 @@ pub async fn run() {
     tap(CLOCK_FACE).await;
     step("settings", 800).await;
     tap(COGWHEEL).await;
-    step("photos tab", 1500).await;
+    // Its values refreshed every second (only a changed one repaints).
+    step("wifi tab", 1500).await;
+    tap(WIFI_TAB).await;
+    step("photos tab", 3000).await;
     tap(PHOTOS_TAB).await;
     // AirDrop takes ~6 s to be ready.
     step("photo grid", 10_000).await;

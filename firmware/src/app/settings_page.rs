@@ -1,8 +1,8 @@
-//! The settings page's view model (`SettingsPage` in
-//! `ui/wakey/settings_page.slint`): tabs on the left, the chosen tab's
-//! settings as rows of a name and a value. Opened by the cogwheel the clock
-//! page shows after a tap. The values are read-only: what `config.json`
-//! says, and the Wi-Fi's state (refreshed every second while shown).
+//! The settings page's view model (`wakey_ui::pages::settings`, on
+//! buoyant): tabs on the left, the chosen tab's settings as rows of a name
+//! and a value. Opened by the cogwheel the clock page shows after a tap.
+//! The values are read-only: what `config.json` says, and the Wi-Fi's
+//! state (refreshed every second while shown).
 //!
 //! The Photos tab sets the clock face's background (`app::background`):
 //! photos on or off and how often they change (saved in `config.json`),
@@ -11,16 +11,23 @@
 //! While it is shown, AirDrop takes photos.
 
 use super::background::CHANGE_MIN;
-use super::screens::{AppWindow, Clock, Page, PhotoStripItem, SettingRow, Settings, SettingsTab};
+use super::pages::{self, UiState};
+use super::screens::{AppWindow, Clock, Page};
 use super::{Ctx, show_page, texts};
 use crate::airdrop;
 use crate::net::{Status, Wifi};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Timer, TimerMode};
+use std::cell::{Cell, RefCell};
 use std::fmt::Display;
 use std::rc::Rc;
+use std::time::Duration;
 use wakey_core::config::{Config, DisplayConfig, PowerConfig, SleepWhen};
 use wakey_core::lang::fill;
 use wakey_core::sky::Location;
+use wakey_ui::pages::settings::{
+    SettingRow, SettingsAction, SettingsLabels, SettingsTab, StripItem,
+};
+use wakey_ui::picture::{self, PictureId};
 
 /// What the page shows of `config.json` (as read at start).
 pub struct Shown {
@@ -45,48 +52,71 @@ impl Shown {
     }
 }
 
-/// Connects the page's callbacks and the clock page's cogwheel.
-pub fn start(window: &AppWindow, ctx: &Rc<Ctx>, shown: Shown, wifi: Wifi) {
-    let page = Rc::new(Source { shown, wifi });
-    let settings = window.global::<Settings>();
+/// What the rows are made from.
+struct Source {
+    shown: Shown,
+    wifi: Wifi,
+}
 
-    let open = {
-        let (ctx, page) = (ctx.clone(), page.clone());
-        move || {
-            let Some(window) = ctx.window.upgrade() else {
-                return;
-            };
+thread_local! {
+    static SOURCE: RefCell<Option<Rc<Source>>> = const { RefCell::new(None) };
+    /// The tab shown.
+    static TAB: Cell<SettingsTab> = const { Cell::new(SettingsTab::Display) };
+    /// The rows last shown (unchanged rows are not posted again).
+    static ROWS: RefCell<Vec<SettingRow>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The tab shown (the idle timeout lets the Photos tab wait longer).
+pub fn tab() -> SettingsTab {
+    TAB.get()
+}
+
+/// Connects the clock page's cogwheel; returns the page's once-a-second
+/// refresh (keep it).
+pub fn start(window: &AppWindow, ctx: &Rc<Ctx>, shown: Shown, wifi: Wifi) -> Timer {
+    SOURCE.with(|s| *s.borrow_mut() = Some(Rc::new(Source { shown, wifi })));
+    let labels = labels();
+    pages::post(move |s: &mut UiState| s.settings.labels = labels);
+    window
+        .global::<Clock>()
+        .on_open_settings(ctx.with(|window, ctx| {
             // Opens on the first tab, as the alarm list opens at its top.
-            show_tab(&window, &ctx, &page, SettingsTab::Display);
-            show_page(&window, &ctx, Page::Settings);
-        }
+            show_tab(ctx, SettingsTab::Display);
+            show_page(window, ctx, Page::Settings);
+        }));
+    let timer = Timer::default();
+    timer.start(
+        TimerMode::Repeated,
+        Duration::from_secs(1),
+        ctx.with(|window, ctx| {
+            if window.get_page() == Page::Settings {
+                show_tab(ctx, TAB.get());
+            }
+        }),
+    );
+    timer
+}
+
+/// What the page did.
+pub fn on_action(ctx: &Ctx, action: SettingsAction) {
+    let Some(window) = ctx.window.upgrade() else {
+        return;
     };
-    window.global::<Clock>().on_open_settings(open);
-    settings.on_back(ctx.with(|window, ctx| show_page(window, ctx, Page::Clock)));
-    let (tab_ctx, tab_page) = (ctx.clone(), page.clone());
-    settings.on_select_tab(move |tab| {
-        if let Some(window) = tab_ctx.window.upgrade() {
-            show_tab(&window, &tab_ctx, &tab_page, tab);
+    match action {
+        SettingsAction::Back => show_page(&window, ctx, Page::Clock),
+        SettingsAction::SelectTab(tab) => show_tab(ctx, tab),
+        SettingsAction::PhotosToggled(on) => {
+            let mut cfg = ctx.background.get();
+            cfg.photos = on;
+            save(ctx, cfg);
         }
-    });
-    let tick_ctx = ctx.clone();
-    settings.on_tick(move || {
-        if let Some(window) = tick_ctx.window.upgrade() {
-            let tab = window.global::<Settings>().get_tab();
-            show_tab(&window, &tick_ctx, &page, tab);
+        SettingsAction::PhotosChange(i) => {
+            let mut cfg = ctx.background.get();
+            cfg.change_min = CHANGE_MIN[i.min(CHANGE_MIN.len() - 1)];
+            save(ctx, cfg);
         }
-    });
-    settings.on_photos_toggled(ctx.with_arg(|window, ctx, on: bool| {
-        let mut cfg = ctx.background.get();
-        cfg.photos = on;
-        save(window, ctx, cfg);
-    }));
-    settings.on_photos_change_chosen(ctx.with_arg(|window, ctx, i: i32| {
-        let mut cfg = ctx.background.get();
-        cfg.change_min = CHANGE_MIN[(i.max(0) as usize).min(CHANGE_MIN.len() - 1)];
-        save(window, ctx, cfg);
-    }));
-    settings.on_photos_show_all(ctx.with(super::photo_page::open));
+        SettingsAction::ShowAll => super::photo_page::open(&window, ctx),
+    }
 }
 
 /// Leaving the page: AirDrop ends (the Photos tab wanted it).
@@ -95,37 +125,66 @@ pub fn leave() {
 }
 
 /// Takes the Photos tab's change and writes it into `config.json`.
-fn save(window: &AppWindow, ctx: &Ctx, cfg: wakey_core::config::BackgroundConfig) {
+fn save(ctx: &Ctx, cfg: wakey_core::config::BackgroundConfig) {
     ctx.background.set(cfg);
     if let Err(e) = crate::config::save_background(&cfg) {
         log::error!("settings: saving the background: {e}");
     }
-    fill_photos(window, ctx);
+    fill_photos(ctx);
+}
+
+/// The page's fixed words.
+fn labels() -> SettingsLabels {
+    let l = &texts::get().labels;
+    SettingsLabels {
+        clock: l.clock.clone(),
+        tabs: [
+            l.settings_display.clone(),
+            l.settings_wifi.clone(),
+            l.settings_photos.clone(),
+            l.settings_about.clone(),
+        ],
+        photos_on: l.photos_on.clone(),
+        photos_change: l.photos_change.clone(),
+        show_all: l.show_all.clone(),
+        tile_now: l.tile_now.clone(),
+    }
 }
 
 /// Shows `tab`: its rows, or the Photos tab's controls (AirDrop on while
 /// they show).
-fn show_tab(window: &AppWindow, ctx: &Ctx, page: &Source, tab: SettingsTab) {
+fn show_tab(ctx: &Ctx, tab: SettingsTab) {
     airdrop::set_wanted(tab == SettingsTab::Photos);
     if tab == SettingsTab::Photos {
-        fill_photos(window, ctx);
+        fill_photos(ctx);
     }
-    fill_rows(window, page, tab);
+    let Some(source) = SOURCE.with(|s| s.borrow().clone()) else {
+        return;
+    };
+    // The once-a-second refresh rebuilds the page only for a changed value.
+    let rows = rows(&source, tab);
+    if TAB.get() != tab || ROWS.with(|r| *r.borrow() != rows) {
+        TAB.set(tab);
+        ROWS.with(|r| r.borrow_mut().clone_from(&rows));
+        pages::post(move |s: &mut UiState| {
+            s.settings.tab = tab;
+            s.settings.rows = rows;
+        });
+    }
 }
 
 /// The Photos tab's controls, count and note.
-fn fill_photos(window: &AppWindow, ctx: &Ctx) {
+fn fill_photos(ctx: &Ctx) {
     let t = &texts::get().settings;
     let all = texts::get();
-    let s = window.global::<Settings>();
     let cfg = ctx.background.get();
     // The nearest choice to a value set in `config.json` by hand.
     let change = CHANGE_MIN
         .iter()
         .enumerate()
         .min_by_key(|(_, m)| m.abs_diff(cfg.change_min))
-        .map_or(0, |(i, _)| i as i32);
-    let n = strip(window);
+        .map_or(0, |(i, _)| i);
+    let n = strip();
     let count = match n {
         0 => t.photos_none.clone(),
         1 => t.photos_one.clone(),
@@ -160,38 +219,30 @@ fn fill_photos(window: &AppWindow, ctx: &Ctx) {
             t.photos_airdrop.clone()
         }
     };
-    if s.get_photos_change_items().row_count() == 0 {
-        let items: Vec<slint::SharedString> = CHANGE_MIN
-            .iter()
-            .map(|&m| {
-                if m % 60 == 0 {
-                    fill(&t.hours, &[("n", &(m / 60))])
-                } else {
-                    fill(&t.minutes, &[("n", &m)])
-                }
-                .into()
-            })
-            .collect();
-        s.set_photos_change_items(ModelRc::new(VecModel::from(items)));
-    }
-    if s.get_photos_on() != cfg.photos {
-        s.set_photos_on(cfg.photos);
-    }
-    if s.get_photos_change() != change {
-        s.set_photos_change(change);
-    }
-    if s.get_photos_count().as_str() != count {
-        s.set_photos_count(count.into());
-    }
-    if s.get_photos_note().as_str() != note {
-        s.set_photos_note(note.into());
-    }
+    let items: Vec<String> = CHANGE_MIN
+        .iter()
+        .map(|&m| {
+            if m % 60 == 0 {
+                fill(&t.hours, &[("n", &(m / 60))])
+            } else {
+                fill(&t.minutes, &[("n", &m)])
+            }
+        })
+        .collect();
+    pages::post(move |s: &mut UiState| {
+        let p = &mut s.settings;
+        p.photos_on = cfg.photos;
+        p.photos_change = change;
+        p.change_items = items;
+        p.count = count;
+        p.note = note;
+    });
 }
 
 /// Thumbnails in the Photos tab's strip.
 const STRIP: usize = 4;
 const STRIP_W: usize = 182;
-const STRIP_H: usize = 102;
+const STRIP_H: usize = 104;
 
 /// What the strip was made for: the photos' and AirDrop's versions, the
 /// photo on the clock, the conversions waiting and the photo arriving; the
@@ -216,15 +267,22 @@ enum Live {
 }
 
 thread_local! {
-    static STRIP_AT: std::cell::RefCell<Option<StripAt>> = const { std::cell::RefCell::new(None) };
+    static STRIP_AT: RefCell<Option<StripAt>> = const { RefCell::new(None) };
+    /// The strip's thumbnails, freed with it.
+    static STRIP_PICTURES: RefCell<Vec<PictureId>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Frees the strip's thumbnails (made again when the tab shows).
-pub fn drop_strip(window: &AppWindow) {
-    window
-        .global::<Settings>()
-        .set_photos_strip(ModelRc::new(VecModel::from(Vec::<PhotoStripItem>::new())));
+pub fn drop_strip() {
+    free_strip_pictures();
+    pages::post(|s: &mut UiState| s.settings.strip.clear());
     STRIP_AT.with(|s| *s.borrow_mut() = None);
+}
+
+fn free_strip_pictures() {
+    for id in STRIP_PICTURES.with(|p| core::mem::take(&mut *p.borrow_mut())) {
+        picture::remove(id);
+    }
 }
 
 /// The photo arriving by AirDrop, if it is one.
@@ -254,9 +312,8 @@ fn live_progress(live: &Live) -> Option<f32> {
 /// from the card only when they changed; otherwise only the bars move);
 /// returns how many photos there are (also those being prepared or
 /// unreadable).
-fn strip(window: &AppWindow) -> usize {
+fn strip() -> usize {
     use crate::photos::EntryState;
-    let s = window.global::<Settings>();
     let arriving = arriving();
     let key = (
         crate::photos::version(),
@@ -268,17 +325,19 @@ fn strip(window: &AppWindow) -> usize {
     if let Some(at) = STRIP_AT.with(|s| s.borrow().clone())
         && at.key == key
     {
-        let model = s.get_photos_strip();
-        for (i, live) in at.live.iter().enumerate() {
-            if let (Some(progress), Some(mut item)) = (live_progress(live), model.row_data(i))
-                && item.progress != progress
-            {
-                item.progress = progress;
-                model.set_row_data(i, item);
-            }
+        let progress: Vec<Option<f32>> = at.live.iter().map(live_progress).collect();
+        if progress.iter().any(Option::is_some) {
+            pages::post(move |s: &mut UiState| {
+                for (item, p) in s.settings.strip.iter_mut().zip(progress) {
+                    if let Some(p) = p {
+                        item.progress = p;
+                    }
+                }
+            });
         }
         return at.count;
     }
+    free_strip_pictures();
     let entries = crate::photos::entries();
     // As in the grid, without those that could not be read.
     let shown: Vec<&crate::photos::Entry> = entries
@@ -302,16 +361,13 @@ fn strip(window: &AppWindow) -> usize {
         }));
     let mut complete = true;
     let mut live = Vec::new();
-    let mut now_at = -1;
-    let items: Vec<PhotoStripItem> = lives
+    let mut now_at = None;
+    let mut ids = Vec::new();
+    let items: Vec<StripItem> = lives
         .zip(pictures)
         .enumerate()
         .map(|(i, (l, picture))| {
-            let mut item = PhotoStripItem {
-                image: slint::Image::default(),
-                preparing: false,
-                progress: 0.0,
-            };
+            let mut item = StripItem::default();
             match (live_progress(&l), picture) {
                 (Some(progress), _) => {
                     item.preparing = true;
@@ -319,13 +375,16 @@ fn strip(window: &AppWindow) -> usize {
                 }
                 (None, Some(p)) => {
                     if Some(p) == key.2.as_ref() {
-                        now_at = i as i32;
+                        now_at = Some(i);
                     }
-                    item.image =
-                        super::photo_page::thumbnail(p, STRIP_W, STRIP_H).unwrap_or_else(|_| {
-                            complete = false;
-                            slint::Image::default()
-                        });
+                    match super::photo_page::thumbnail565(p, STRIP_W, STRIP_H) {
+                        Ok(pic) => {
+                            let id = picture::insert(pic);
+                            ids.push(id);
+                            item.picture = Some(id);
+                        }
+                        Err(_) => complete = false,
+                    }
                 }
                 (None, None) => {}
             }
@@ -333,41 +392,18 @@ fn strip(window: &AppWindow) -> usize {
             item
         })
         .collect();
+    STRIP_PICTURES.with(|p| *p.borrow_mut() = ids);
     let total = shown.len() + usize::from(arriving.is_some());
-    s.set_photos_strip(ModelRc::new(VecModel::from(items)));
-    s.set_photos_more(total.saturating_sub(STRIP) as i32);
-    s.set_photos_now(now_at);
+    let more = total.saturating_sub(STRIP) as u32;
+    pages::post(move |s: &mut UiState| {
+        s.settings.strip = items;
+        s.settings.more = more;
+        s.settings.now = now_at;
+    });
     let count = entries.len();
     // A thumbnail missing (memory short): tried again at the next tick.
     STRIP_AT.with(|s| *s.borrow_mut() = complete.then_some(StripAt { key, count, live }));
     count
-}
-
-/// What the rows are made from.
-struct Source {
-    shown: Shown,
-    wifi: Wifi,
-}
-
-/// Shows `tab` and its rows; rows that did not change are not set again
-/// (the once-a-second refresh repaints only a changed value).
-fn fill_rows(window: &AppWindow, page: &Source, tab: SettingsTab) {
-    let rows = rows(page, tab);
-    let settings = window.global::<Settings>();
-    let current = settings.get_rows();
-    if settings.get_tab() == tab
-        && let Some(model) = current.as_any().downcast_ref::<VecModel<SettingRow>>()
-        && model.row_count() == rows.len()
-    {
-        for (i, row) in rows.into_iter().enumerate() {
-            if model.row_data(i).as_ref() != Some(&row) {
-                model.set_row_data(i, row);
-            }
-        }
-        return;
-    }
-    settings.set_tab(tab);
-    settings.set_rows(ModelRc::new(VecModel::from(rows)));
 }
 
 fn rows(page: &Source, tab: SettingsTab) -> Vec<SettingRow> {
@@ -375,7 +411,7 @@ fn rows(page: &Source, tab: SettingsTab) -> Vec<SettingRow> {
     let n = |template: &str, n: &dyn Display| fill(template, &[("n", n)]);
     let row = |label: &str, value: String| SettingRow {
         label: label.into(),
-        value: value.into(),
+        value,
     };
     let shown = &page.shown;
     match tab {

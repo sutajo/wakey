@@ -105,7 +105,7 @@ pub struct PhotoPageState {
 /// the Photos tab).
 pub fn open(window: &AppWindow, ctx: &Ctx) {
     // The Photos tab's strip is not needed here: its memory is.
-    super::settings_page::drop_strip(window);
+    super::settings_page::drop_strip();
     ctx.photos.selected.borrow_mut().clear();
     ctx.photos.scroll.set(0.0);
     ctx.photos.read_at.set(None);
@@ -318,6 +318,33 @@ pub fn thumbnail(picture: &Path, w: usize, h: usize) -> Result<Image, NoThumbnai
             };
         }
         Image::from_rgb8(buf)
+    })
+    .ok_or(NoThumbnail::Unreadable)
+}
+
+/// [`thumbnail`] as RGB565, the panel's format, for a page on buoyant
+/// (`wakey_ui::picture`): the stored pixels as they are, a third less
+/// memory than Slint's RGB888.
+pub fn thumbnail565(
+    picture: &Path,
+    w: usize,
+    h: usize,
+) -> Result<wakey_ui::picture::Picture, NoThumbnail> {
+    if !photos::psram_room(w * h * 2, THUMB_MARGIN) {
+        return Err(NoThumbnail::Memory);
+    }
+    photos::with_thumbnail(picture, |header, stored| {
+        let o = header.orientation;
+        let (sw, sh) = photo_file::thumb_size(o);
+        let pixels: Box<[u16]> = (0..w * h)
+            .map(|k| {
+                let (ux, uy) = (k % w * THUMB_W / w, k / w * THUMB_H / h);
+                let (x, y) = photo_file::stored_at(o, sw, sh, ux, uy);
+                let i = (y * sw + x) * 2;
+                u16::from_le_bytes([stored[i], stored[i + 1]])
+            })
+            .collect();
+        wakey_ui::picture::Picture::rgb565(w as u16, h as u16, pixels)
     })
     .ok_or(NoThumbnail::Unreadable)
 }

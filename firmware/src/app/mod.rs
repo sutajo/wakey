@@ -89,7 +89,7 @@ fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
     if settings(from) && !settings(page) {
         settings_page::leave();
         // Their thumbnails' memory goes back.
-        settings_page::drop_strip(window);
+        settings_page::drop_strip();
     }
     if from == Page::Photos && page != Page::Photos {
         photo_page::leave(ctx);
@@ -288,7 +288,7 @@ async fn app(
         i2c.clone(),
         speaker.clone(),
     );
-    settings_page::start(&ui, &ctx, shown, wifi.clone());
+    let _settings = settings_page::start(&ui, &ctx, shown, wifi.clone());
     let _ticker = clock_screen::start(&ui, &ctx, speaker, wifi);
     // Photos converted in the background; shown instead of the sky.
     #[cfg(feature = "photo-demo")]
@@ -386,8 +386,7 @@ fn close_when_idle(ctx: &Rc<Ctx>) -> Timer {
             // The settings' Photos tab: AirDrop takes its time too.
             let photos_tab = page == Page::Photos
                 || (page == Page::Settings
-                    && window.global::<screens::Settings>().get_tab()
-                        == screens::SettingsTab::Photos);
+                    && settings_page::tab() == wakey_ui::pages::settings::SettingsTab::Photos);
             let limit = if page == Page::Sound || photos_tab {
                 IDLE_CLOSE_SOUND
             } else {

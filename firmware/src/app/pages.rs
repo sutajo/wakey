@@ -11,7 +11,7 @@
 //! buffers.
 
 use super::screens::Page as SlintPage;
-use super::{Ctx, name_page};
+use super::{Ctx, name_page, settings_page};
 use crate::display::ppa::{PpaRotator, Target};
 use crate::ui::buoyant::BuoyantScreen;
 use crate::ui::dim;
@@ -27,11 +27,13 @@ use wakey_ui::buoyant::match_view;
 use wakey_ui::buoyant::render::AnimatedJoin;
 use wakey_ui::buoyant::view::prelude::*;
 use wakey_ui::pages::name::{self, NameState};
+use wakey_ui::pages::settings::{self, SettingsState};
 
 /// The pages buoyant shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Name,
+    Settings,
 }
 
 impl Page {
@@ -39,6 +41,7 @@ impl Page {
     fn of(page: SlintPage) -> Option<Self> {
         match page {
             SlintPage::Name => Some(Self::Name),
+            SlintPage::Settings => Some(Self::Settings),
             _ => None,
         }
     }
@@ -50,12 +53,16 @@ pub struct UiState {
     /// The page shown, if it is buoyant's.
     pub page: Option<Page>,
     pub name: NameState,
+    pub settings: SettingsState,
 }
 
 /// The buoyant pages: the one shown, or nothing (Slint has the screen).
 pub fn view(s: &UiState) -> impl View<Color, UiState> + use<> {
     match_view!(s.page, {
         Some(Page::Name) => Lens::new(name::view(&s.name), |s: &mut UiState| &mut s.name),
+        Some(Page::Settings) => Lens::new(settings::view(&s.settings), |s: &mut UiState| {
+            &mut s.settings
+        }),
         None => EmptyView,
     })
 }
@@ -129,6 +136,12 @@ where
                 name_page::on_action(&self.ctx, action);
             }
         }
+        if !self.pages.state().settings.actions.is_empty() {
+            let actions = core::mem::take(&mut self.pages.state_mut().settings.actions);
+            for action in actions {
+                settings_page::on_action(&self.ctx, action);
+            }
+        }
         self.apply_posted();
     }
 }
@@ -164,7 +177,18 @@ where
         let on = self.pages.state().page.is_some();
         if on != self.on_buoyant {
             self.on_buoyant = on;
-            self.owed = 2;
+            if on {
+                self.owed = 2;
+            } else {
+                // Slint marks all of its window dirty and repaints it as
+                // its swapped buffers need (a full render in its new-buffer
+                // mode would cost two more: each change of that mode
+                // empties its cache).
+                self.owed = 0;
+                if let Some(window) = self.ctx.window.upgrade() {
+                    window.set_repaint_all(!window.get_repaint_all());
+                }
+            }
         }
         // The pixel dimming changed: all of it again (Slint's window does
         // so by its `repaint-all`).
