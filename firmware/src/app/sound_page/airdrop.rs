@@ -1,51 +1,44 @@
-//! The Files tab and AirDrop: while the tab shows, the C6 is the AirDrop
-//! receiver ([`crate::airdrop`]). Its note ends the list, a file arriving
-//! is a row above it, and a file received fills the list again.
+//! The Files tab and AirDrop: while the tab shows, the phone can send sound
+//! files (`crate::airdrop`); AirDrop's state is a note at the end of the
+//! list, a file arriving a row above it with its progress, and a file that
+//! has arrived joins the list.
 
-use super::fill_list;
+use super::{fill_list, set_rows, with_ctx};
 use crate::airdrop::{self, State};
-use crate::app::screens::{AppWindow, SoundPicker, SoundRow, SoundRowKind, SoundTab};
 use crate::app::{Ctx, texts};
 use crate::sounds;
-use slint::{ComponentHandle, Image, Model, TimerMode};
+use slint::TimerMode;
 use std::time::Duration;
 use wakey_core::lang::fill;
+use wakey_ui::pages::sound::{SoundRow, SoundRowKind, SoundTab};
 
 /// The Files tab opened or closed: AirDrop on or off, and followed.
-pub(super) fn files_tab(window: &AppWindow, ctx: &Ctx, open: bool) {
+pub(super) fn files_tab(ctx: &Ctx, open: bool) {
     airdrop::set_wanted(open);
     let timer = &ctx.sound.airdrop_timer;
     if !open {
         timer.stop();
         return;
     }
-    let weak = window.as_weak();
-    timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
-        if let Some(window) = weak.upgrade() {
-            window.global::<SoundPicker>().invoke_airdrop_tick();
-        }
+    timer.start(TimerMode::Repeated, Duration::from_millis(250), || {
+        with_ctx(tick);
     });
 }
 
-/// The Files tab's last rows: a file arriving, then AirDrop's note. Shown
-/// from now on (`tick` compares with it).
+/// The rows AirDrop adds to the Files tab: a file arriving, then its note.
 pub(super) fn rows(ctx: &Ctx) -> Vec<SoundRow> {
     let state = airdrop::state();
     let row = |title: String, sub: String, kind, progress| SoundRow {
-        title: title.into(),
-        sub: sub.into(),
-        selected: false,
+        title,
+        sub,
         kind,
-        cover: Image::default(),
         progress,
-        failed: false,
+        ..SoundRow::default()
     };
     let texts = &texts::get().airdrop;
     let lost = airdrop::lost();
     let note = match state {
         State::Off | State::Starting => texts.starting.clone(),
-        // A file of the last transfer that did not arrive whole: until the
-        // next one.
         State::Ready if !lost.is_empty() => fill(&texts.lost, &[("name", &lost[0])]),
         State::Ready | State::Receiving(_) => texts.ready.clone(),
         State::Failed => texts.failed.clone(),
@@ -64,7 +57,7 @@ pub(super) fn rows(ctx: &Ctx) -> Vec<SoundRow> {
     rows
 }
 
-/// How much of the file has arrived (0–1).
+/// How much of the file has arrived, 0–1.
 fn fraction(p: &wakey_core::airdrop::Progress) -> f32 {
     if p.size == 0 {
         0.0
@@ -73,9 +66,8 @@ fn fraction(p: &wakey_core::airdrop::Progress) -> f32 {
     }
 }
 
-/// Follows AirDrop on the Files tab: the list again when files arrived or
-/// the state changed, else only the arriving file's row.
-pub(super) fn tick(window: &AppWindow, ctx: &Ctx) {
+/// Four times a second while the Files tab is open: AirDrop's state.
+fn tick(ctx: &Ctx) {
     let state = airdrop::state();
     let files = airdrop::files_version();
     let shown = ctx.sound.airdrop_shown.borrow().clone();
@@ -84,30 +76,30 @@ pub(super) fn tick(window: &AppWindow, ctx: &Ctx) {
         (a, b) => a == b,
     };
     match shown {
+        // Only the arriving file's progress moved: its row alone.
         Some((s, f)) if f == files && same_kind(&s, &state) => {
             if s == state {
                 return;
             }
-            // The same file further on: its row in place.
             if let State::Receiving(p) = &state {
-                let rows = window.global::<SoundPicker>().get_rows();
-                let i = rows.row_count().saturating_sub(2);
+                let mut rows = ctx.sound.rows.borrow().clone();
+                let i = rows.len().saturating_sub(2);
                 let fraction = fraction(p);
-                // As TIDAL's bar: only a visible step repaints the row.
-                if let Some(mut row) = rows.row_data(i)
+                if let Some(row) = rows.get_mut(i)
                     && row.kind == SoundRowKind::AirdropFile
                     && (row.progress - fraction).abs() >= 0.005
                 {
                     row.progress = fraction;
-                    rows.set_row_data(i, row);
+                    set_rows(ctx, SoundTab::Files, rows);
                 }
             }
             *ctx.sound.airdrop_shown.borrow_mut() = Some((state, files));
         }
+        // A file arrived: the list again.
         Some((_, f)) if f != files => {
             *ctx.sound.files.borrow_mut() = sounds::list();
-            fill_list(window, ctx, SoundTab::Files);
+            fill_list(ctx, SoundTab::Files);
         }
-        _ => fill_list(window, ctx, SoundTab::Files),
+        _ => fill_list(ctx, SoundTab::Files),
     }
 }

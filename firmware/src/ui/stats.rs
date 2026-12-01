@@ -92,6 +92,9 @@ pub(super) struct FreeHeap {
     dma_block: usize,
     psram: usize,
     psram_block: usize,
+    /// The least stack the calling task (the render loop's, `app`) had
+    /// left so far.
+    stack_min: usize,
 }
 
 impl FreeHeap {
@@ -106,6 +109,8 @@ impl FreeHeap {
                 dma_block: sys::heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
                 psram: sys::heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
                 psram_block: sys::heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM),
+                // ESP-IDF counts stacks in bytes.
+                stack_min: sys::uxTaskGetStackHighWaterMark(core::ptr::null_mut()) as usize,
             }
         }
     }
@@ -115,13 +120,14 @@ impl core::fmt::Display for FreeHeap {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(
             f,
-            "heap free {} KiB (internal {} KiB, DMA {} KiB, largest DMA block {} B, PSRAM {} KiB, largest PSRAM block {} KiB)",
+            "heap free {} KiB (internal {} KiB, DMA {} KiB, largest DMA block {} B, PSRAM {} KiB, largest PSRAM block {} KiB), stack left {} KiB at least",
             self.total / 1024,
             self.internal / 1024,
             self.dma / 1024,
             self.dma_block,
             self.psram / 1024,
             self.psram_block / 1024,
+            self.stack_min / 1024,
         )
     }
 }

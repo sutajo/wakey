@@ -82,7 +82,7 @@ fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
         return;
     }
     if from == Page::Sound {
-        sound_page::leave(window, ctx);
+        sound_page::leave(ctx);
     }
     // The settings and their photo grid: AirDrop ends when both are left.
     let settings = |p: Page| matches!(p, Page::Settings | Page::Photos);
@@ -158,16 +158,6 @@ impl Ctx {
         move || {
             if let Some(window) = ctx.window.upgrade() {
                 f(&window, &ctx);
-            }
-        }
-    }
-
-    /// The same for a callback with one argument.
-    fn with_arg<A: 'static>(self: &Rc<Self>, f: fn(&AppWindow, &Ctx, A)) -> impl Fn(A) + 'static {
-        let ctx = self.clone();
-        move |a| {
-            if let Some(window) = ctx.window.upgrade() {
-                f(&window, &ctx, a);
             }
         }
     }
@@ -259,7 +249,7 @@ async fn app(
     // The alarm list and the sound page's list each scroll on a list layer;
     // their pages are never shown together, so they share its buffers.
     let alarm_layer = alarm_list::layer(&ctx);
-    let sound_layer = sound_page::layer(&ui, alarm_layer.buffers());
+    let sound_layer = sound_page::layer(&ctx, alarm_layer.buffers());
     let photo_layer = photo_page::layer(&ctx, alarm_layer.buffers());
     let mut list = SharedLayers::new(vec![
         Box::new(alarm_layer),
@@ -267,7 +257,7 @@ async fn app(
         Box::new(photo_layer),
     ]);
     alarm_page::start();
-    sound_page::start(&ui, &ctx);
+    sound_page::start(&ctx);
     photo_page::start(&ctx);
     let _idle = close_when_idle(&ctx);
     let _dim = repaint_when_dimmed(&ui);

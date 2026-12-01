@@ -11,7 +11,9 @@
 //! buffers.
 
 use super::screens::Page as SlintPage;
-use super::{Ctx, alarm_list, alarm_page, clock_screen, name_page, photo_page, settings_page};
+use super::{
+    Ctx, alarm_list, alarm_page, clock_screen, name_page, photo_page, settings_page, sound_page,
+};
 use crate::display::ppa::{PpaRotator, Target};
 use crate::ui::buoyant::BuoyantScreen;
 use crate::ui::dim;
@@ -33,6 +35,7 @@ use wakey_ui::pages::clock::{self, ClockState};
 use wakey_ui::pages::name::{self, NameState};
 use wakey_ui::pages::photos::{self, PhotosState};
 use wakey_ui::pages::settings::{self, SettingsState};
+use wakey_ui::pages::sound::{self, SoundState};
 
 /// The pages buoyant shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +46,7 @@ pub enum Page {
     Name,
     Settings,
     Photos,
+    Sound,
 }
 
 impl Page {
@@ -55,6 +59,7 @@ impl Page {
             SlintPage::Name => Some(Self::Name),
             SlintPage::Settings => Some(Self::Settings),
             SlintPage::Photos => Some(Self::Photos),
+            SlintPage::Sound => Some(Self::Sound),
             _ => None,
         }
     }
@@ -71,6 +76,7 @@ pub struct UiState {
     pub name: NameState,
     pub settings: SettingsState,
     pub photos: PhotosState,
+    pub sound: SoundState,
 }
 
 /// The buoyant pages: the one shown, or nothing (Slint has the screen).
@@ -85,8 +91,12 @@ pub fn view(s: &UiState) -> impl View<Color, UiState> + use<> {
         Some(Page::Settings) => Lens::new(settings::view(&s.settings), |s: &mut UiState| {
             &mut s.settings
         }),
-        Some(Page::Photos) => Lens::new(photos::view(&s.photos), |s: &mut UiState| &mut s.photos),
-        None => EmptyView,
+        // At most seven arms: the last pages one level down.
+        _ => match_view!(s.page, {
+            Some(Page::Photos) => Lens::new(photos::view(&s.photos), |s: &mut UiState| &mut s.photos),
+            Some(Page::Sound) => Lens::new(sound::view(&s.sound), |s: &mut UiState| &mut s.sound),
+            _ => EmptyView,
+        }),
     })
 }
 
@@ -195,6 +205,12 @@ where
             let actions = core::mem::take(&mut self.pages.state_mut().alarm_list.actions);
             for action in actions {
                 alarm_list::on_action(&self.ctx, action);
+            }
+        }
+        if !self.pages.state().sound.actions.is_empty() {
+            let actions = core::mem::take(&mut self.pages.state_mut().sound.actions);
+            for action in actions {
+                sound_page::on_action(&self.ctx, action);
             }
         }
         if !self.pages.state().photos.actions.is_empty() {

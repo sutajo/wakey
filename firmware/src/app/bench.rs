@@ -37,6 +37,14 @@ const MINUTE_WHEEL: (f32, f32) = (420.0, 450.0);
 const ALARM_CANCEL: (f32, f32) = (140.0, 64.0);
 /// The alarm page's Monday chip.
 const MONDAY_CHIP: (f32, f32) = (588.0, 428.0);
+/// The alarm page's sound row; on the sound page the tabs, the volume
+/// slider's middle, the 60 s fade-in pill and "‹ Alarm".
+const SOUND_ROW: (f32, f32) = (900.0, 600.0);
+const TIDAL_TAB: (f32, f32) = (535.0, 176.0);
+const FILES_TAB: (f32, f32) = (205.0, 176.0);
+const VOLUME: (f32, f32) = (966.0, 260.0);
+const FADE_60: (f32, f32) = (1172.0, 456.0);
+const SOUND_BACK: (f32, f32) = (140.0, 64.0);
 /// The list's "+ New", the alarm page's Name row, and on the name page
 /// (buoyant's) the keys W, a, k, e (English rows) and "Done".
 const NEW_ALARM: (f32, f32) = (1136.0, 64.0);
@@ -182,6 +190,20 @@ pub async fn run() {
     tap(MONDAY_CHIP).await;
     step("new alarm wheel", 1000).await;
     drag(MINUTE_WHEEL, (0.0, -200.0), 20).await;
+    // Its sound page (no preview: it would sound): the tabs, the volume,
+    // the fade-in, back.
+    step("sound page", 2500).await;
+    tap(SOUND_ROW).await;
+    step("tidal tab", 1500).await;
+    tap(TIDAL_TAB).await;
+    step("files tab", 1500).await;
+    tap(FILES_TAB).await;
+    step("volume", 1500).await;
+    drag(VOLUME, (120.0, 0.0), 20).await;
+    step("fade-in", 1000).await;
+    tap(FADE_60).await;
+    step("sound back", 1000).await;
+    tap(SOUND_BACK).await;
     step("alarm cancel", 2500).await;
     tap(ALARM_CANCEL).await;
     // Opens an alarm and turns the minute wheel: the log shows
