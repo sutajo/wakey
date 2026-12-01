@@ -17,6 +17,7 @@
 //! [`sound_row_page`] (the page's rows, opaque); the page draws the still
 //! list and takes its taps.
 
+use crate::boxed::boxed;
 use crate::color::Color;
 use crate::controls::{SegmentDrag, segment};
 use crate::font::{INTER_30, INTER_40};
@@ -344,15 +345,17 @@ fn list(s: &SoundState) -> impl View<Color, SoundState> + use<> {
     let slot = move |k: usize| {
         shown.get(k).cloned().map(|(i, y, row)| {
             let choice = row.kind.is_choice();
-            Button::new(
-                move |s: &mut SoundState| {
-                    if choice {
-                        s.actions.push(SoundAction::Select(i));
-                    }
-                },
-                move |state| sound_row(&row, tab, ms, false, state.is_pressed()),
+            boxed(
+                Button::new(
+                    move |s: &mut SoundState| {
+                        if choice {
+                            s.actions.push(SoundAction::Select(i));
+                        }
+                    },
+                    move |state| sound_row(&row, tab, ms, false, state.is_pressed()),
+                )
+                .offset(0, y),
             )
-            .offset(0, y)
         })
     };
     let empty = (tab == SoundTab::Tidal && !s.tidal_empty.is_empty()).then(|| {

@@ -19,6 +19,7 @@
 //! handles what is left on it: taps (open, switch) and the highlight of a
 //! held row, drawn as one more row over it (only it repaints).
 
+use crate::boxed::boxed;
 use crate::color::Color;
 use crate::font::{INTER_30, INTER_40, INTER_64};
 use crate::icon::IconKind;
@@ -410,7 +411,7 @@ fn list(s: &AlarmListState) -> impl View<Color, AlarmListState> + use<> {
             let slot = |k: usize| {
                 shown
                     .get(k)
-                    .map(|(y, a)| row(a, look, &labels).offset(0, *y))
+                    .map(|(y, a)| boxed(row(a, look, &labels).offset(0, *y)))
             };
             let active = active.as_ref().map(|(y, a, lit)| {
                 let look = Look {
@@ -418,7 +419,7 @@ fn list(s: &AlarmListState) -> impl View<Color, AlarmListState> + use<> {
                     switch_animated: false,
                     ..look
                 };
-                row(a, look, &labels).offset(0, *y)
+                boxed(row(a, look, &labels).offset(0, *y))
             });
             ZStack::new((
                 Rectangle.foreground_color(Color::TRANSPARENT),
