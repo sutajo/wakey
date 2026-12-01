@@ -16,6 +16,7 @@ mod background;
 mod bench;
 mod clock_screen;
 mod name_page;
+mod pages;
 mod photo_page;
 mod power;
 mod settings_page;
@@ -120,6 +121,8 @@ fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
     };
     transition::set_background(rgb565(background));
     transition::request(direction);
+    // A page moved to buoyant is shown by it (`pages::AppScreen`).
+    pages::set_page(page);
     window.set_page(page);
 }
 
@@ -275,7 +278,6 @@ async fn app(
     ]);
     alarm_page::start(&ui, &ctx);
     sound_page::start(&ui, &ctx);
-    name_page::start(&ui, &ctx);
     photo_page::start(&ui, &ctx);
     let _idle = close_when_idle(&ctx);
     let _dim = repaint_when_dimmed(&ui);
@@ -321,7 +323,9 @@ async fn app(
     crate::taskstats::start();
     #[cfg(feature = "ui-bench")]
     spawner.spawn(bench::run().unwrap());
-    render_loop::run(window, display, &mut rot, Some(&mut list)).await
+    // Slint's window, and the pages that have moved to buoyant.
+    let screen = pages::AppScreen::new(window, pages::view, ctx.clone());
+    render_loop::run(screen, display, &mut rot, Some(&mut list)).await
 }
 
 /// `config.json` is broken: says so on screen and goes no further (no

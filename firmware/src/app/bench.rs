@@ -35,6 +35,17 @@ const LOWER_LIST: (f32, f32) = (640.0, 600.0);
 /// The alarm page's minute wheel, and "Cancel".
 const MINUTE_WHEEL: (f32, f32) = (420.0, 450.0);
 const ALARM_CANCEL: (f32, f32) = (140.0, 64.0);
+/// The list's "+ New", the alarm page's Name row, and on the name page
+/// (buoyant's) the keys W, a, k, e (English rows) and "Done".
+const NEW_ALARM: (f32, f32) = (1136.0, 64.0);
+const NAME_ROW: (f32, f32) = (1000.0, 188.0);
+const NAME_KEYS: [(f32, f32); 4] = [
+    (262.0, 304.0),
+    (208.0, 400.0),
+    (964.0, 400.0),
+    (370.0, 304.0),
+];
+const NAME_DONE: (f32, f32) = (1136.0, 64.0);
 /// Anywhere on the clock face (shows the cogwheel), the cogwheel, the
 /// settings' Photos tab and "‹ Clock" there.
 const CLOCK_FACE: (f32, f32) = (640.0, 300.0);
@@ -51,6 +62,9 @@ const GRID_BACK: (f32, f32) = (140.0, 64.0);
 
 async fn send(phase: Phase, (x, y): (f32, f32)) {
     let at = Instant::now();
+    // A touch as the touch thread's: the idle time starts again (else the
+    // pages close after 60 s of bench, and the display sleeps).
+    crate::ui::input::restart_idle();
     EVENTS.send(TouchEvent { phase, x, y, at }).await;
 }
 
@@ -143,6 +157,21 @@ pub async fn run() {
     tap(FIRST_SWITCH).await;
     step("toggle back", 1500).await;
     tap(FIRST_SWITCH).await;
+    // A new alarm's name typed on the keyboard (the name page, on
+    // buoyant), then back to the list without saving.
+    step("new alarm", 1500).await;
+    tap(NEW_ALARM).await;
+    step("name page", 1500).await;
+    tap(NAME_ROW).await;
+    step("typing", 1500).await;
+    for key in NAME_KEYS {
+        tap(key).await;
+        Timer::after_millis(300).await;
+    }
+    step("name done", 1000).await;
+    tap(NAME_DONE).await;
+    step("alarm cancel", 1500).await;
+    tap(ALARM_CANCEL).await;
     // Opens an alarm and turns the minute wheel: the log shows
     // `click: amplifier on` (the clicks reach the speaker's driver).
     step("wheel", 1500).await;

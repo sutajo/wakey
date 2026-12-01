@@ -1,0 +1,218 @@
+//! The pages that run on buoyant (`wakey-ui`), next to Slint's while the
+//! pages move over: one buoyant app for all of them ([`UiState`], [`view`]),
+//! and [`AppScreen`], the render loop's screen, which shows whichever of the
+//! two has the page.
+//!
+//! The app changes what a buoyant page shows by [`post`]ing to its state
+//! (applied in the render loop's next round, which rebuilds the page); the
+//! page's controls report actions, which [`AppScreen`] hands to the page's
+//! view model after each touch. Which page is buoyant's follows `show_page`
+//! ([`set_page`]); the backend taking over repaints all of both frame
+//! buffers.
+
+use super::screens::Page as SlintPage;
+use super::{Ctx, name_page};
+use crate::display::ppa::{PpaRotator, Target};
+use crate::ui::buoyant::BuoyantScreen;
+use crate::ui::dim;
+use crate::ui::input::TouchEvent;
+use crate::ui::platform::SlintScreen;
+use crate::ui::screen::{Rendered, Screen};
+use core::time::Duration;
+use std::cell::RefCell;
+use std::rc::Rc;
+use wakey_ui::Color;
+use wakey_ui::buoyant::focus::DefaultFocus;
+use wakey_ui::buoyant::match_view;
+use wakey_ui::buoyant::render::AnimatedJoin;
+use wakey_ui::buoyant::view::prelude::*;
+use wakey_ui::pages::name::{self, NameState};
+
+/// The pages buoyant shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Name,
+}
+
+impl Page {
+    /// The buoyant page for Slint's `page`, if it has moved over.
+    fn of(page: SlintPage) -> Option<Self> {
+        match page {
+            SlintPage::Name => Some(Self::Name),
+            _ => None,
+        }
+    }
+}
+
+/// What the buoyant pages show.
+#[derive(Debug, Default)]
+pub struct UiState {
+    /// The page shown, if it is buoyant's.
+    pub page: Option<Page>,
+    pub name: NameState,
+}
+
+/// The buoyant pages: the one shown, or nothing (Slint has the screen).
+pub fn view(s: &UiState) -> impl View<Color, UiState> + use<> {
+    match_view!(s.page, {
+        Some(Page::Name) => Lens::new(name::view(&s.name), |s: &mut UiState| &mut s.name),
+        None => EmptyView,
+    })
+}
+
+type Posted = Box<dyn FnOnce(&mut UiState)>;
+
+thread_local! {
+    /// Changes waiting for the render loop's next round.
+    static POSTED: RefCell<Vec<Posted>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Changes what the buoyant pages show (from the UI thread).
+pub fn post(f: impl FnOnce(&mut UiState) + 'static) {
+    POSTED.with(|p| p.borrow_mut().push(Box::new(f)));
+}
+
+/// Slint's page changes to `page`: buoyant shows it if it has moved over.
+pub fn set_page(page: SlintPage) {
+    let ours = Page::of(page);
+    post(move |s| s.page = ours);
+}
+
+/// The render loop's screen: Slint's window, or the buoyant page.
+pub struct AppScreen<V: View<Color, UiState>, F> {
+    slint: SlintScreen,
+    pages: BuoyantScreen<UiState, V, F>,
+    ctx: Rc<Ctx>,
+    /// Buoyant has the screen.
+    on_buoyant: bool,
+    /// Full repaints the backend that has the screen still owes (both
+    /// buffers hold the other one's picture).
+    owed: u8,
+    dim_seen: u32,
+}
+
+impl<V, F> AppScreen<V, F>
+where
+    V: View<Color, UiState>,
+    V::FocusTree: DefaultFocus,
+    V::Renderables: AnimatedJoin,
+    F: Fn(&UiState) -> V,
+{
+    pub fn new(slint: SlintScreen, view: F, ctx: Rc<Ctx>) -> Self {
+        Self {
+            slint,
+            pages: BuoyantScreen::new(UiState::default(), view),
+            ctx,
+            on_buoyant: false,
+            owed: 0,
+            dim_seen: dim::epoch(),
+        }
+    }
+
+    /// Applies what was posted (one rebuild for all of it).
+    fn apply_posted(&mut self) {
+        let posted: Vec<Posted> = POSTED.with(|p| core::mem::take(&mut *p.borrow_mut()));
+        if posted.is_empty() {
+            return;
+        }
+        let mut state = self.pages.state_mut();
+        for f in posted {
+            f(&mut state);
+        }
+    }
+
+    /// Hands the pages' actions to their view models.
+    fn dispatch(&mut self) {
+        if !self.pages.state().name.actions.is_empty() {
+            let actions = core::mem::take(&mut self.pages.state_mut().name.actions);
+            for action in actions {
+                name_page::on_action(&self.ctx, action);
+            }
+        }
+        self.apply_posted();
+    }
+}
+
+impl<V, F> Screen for AppScreen<V, F>
+where
+    V: View<Color, UiState>,
+    V::FocusTree: DefaultFocus,
+    V::Renderables: AnimatedJoin,
+    F: Fn(&UiState) -> V,
+{
+    fn pointer(&mut self, ev: &TouchEvent) {
+        if self.on_buoyant {
+            self.pages.pointer(ev);
+            self.dispatch();
+        } else {
+            self.slint.pointer(ev);
+        }
+    }
+
+    fn cancel(&mut self) {
+        if self.on_buoyant {
+            self.pages.cancel();
+        } else {
+            self.slint.cancel();
+        }
+    }
+
+    fn update(&mut self) {
+        // The app's timers are Slint's: they run whoever has the screen.
+        self.slint.update();
+        self.apply_posted();
+        let on = self.pages.state().page.is_some();
+        if on != self.on_buoyant {
+            self.on_buoyant = on;
+            self.owed = 2;
+        }
+        // The pixel dimming changed: all of it again (Slint's window does
+        // so by its `repaint-all`).
+        if dim::changed_since(&mut self.dim_seen) && self.on_buoyant {
+            self.owed = 2;
+        }
+    }
+
+    fn animating(&self) -> bool {
+        if self.on_buoyant {
+            self.pages.animating()
+        } else {
+            self.slint.animating()
+        }
+    }
+
+    fn next_timer(&self) -> Option<Duration> {
+        self.slint.next_timer()
+    }
+
+    fn request_redraw(&mut self) {
+        if self.on_buoyant {
+            self.pages.request_redraw();
+        } else {
+            self.slint.request_redraw();
+        }
+    }
+
+    fn render(
+        &mut self,
+        rot: &mut PpaRotator,
+        target: Target,
+        all: bool,
+        poll: &mut dyn FnMut(),
+    ) -> Option<Rendered> {
+        let all = all || self.owed > 0;
+        if all {
+            // Slint renders only a window it knows to be dirty.
+            self.request_redraw();
+        }
+        let rendered = if self.on_buoyant {
+            self.pages.render(rot, target, all, poll)
+        } else {
+            self.slint.render(rot, target, all, poll)
+        };
+        if rendered.is_some() {
+            self.owed = self.owed.saturating_sub(1);
+        }
+        rendered
+    }
+}
