@@ -86,7 +86,10 @@ impl HorizontalTextAlignment {
     pub(crate) const fn align(self, available: i32, content: i32) -> i32 {
         match self {
             Self::Leading => 0,
-            Self::Center => (available - content) / 2,
+            // wakey patch: half the width less half the line, each in whole
+            // pixels, as Slint centres a line of text (`i-slint-core`
+            // `textlayout`); upstream: `(available - content) / 2`.
+            Self::Center => available / 2 - content / 2,
             Self::Trailing => available - content,
         }
     }

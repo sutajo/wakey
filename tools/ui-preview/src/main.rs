@@ -485,6 +485,20 @@ fn gradient(w: u32, h: u32, a: [u8; 3], b: [u8; 3]) -> slint::Image {
     slint::Image::from_rgb8(buf)
 }
 
+/// [`gradient`]'s pixels as RGB565 (Slint's conversion: the top bits),
+/// for buoyant's pictures.
+fn gradient565(w: u32, h: u32, a: [u8; 3], b: [u8; 3]) -> Box<[u16]> {
+    (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            let f = (x as f32 / w as f32 * 0.4 + y as f32 / h as f32 * 0.6).min(1.0);
+            let mix = |c0: u8, c1: u8| (f32::from(c0) * (1.0 - f) + f32::from(c1) * f) as u8;
+            let (r, g, b) = (mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2]));
+            u16::from(r & 0xF8) << 8 | u16::from(g & 0xFC) << 3 | u16::from(b >> 3)
+        })
+        .collect()
+}
+
 /// Twelve stand-in photos' colours.
 const PHOTO_COLOURS: [([u8; 3], [u8; 3]); 12] = [
     ([138, 166, 196], [44, 74, 41]),
@@ -1220,6 +1234,45 @@ fn settings_scenes(p: &Preview) {
         ModelRc::new(VecModel::from(rows))
     };
     let n = |template: &str, n: &dyn Display| fill(template, &[("n", n)]);
+    // The same scene on buoyant, compared with Slint's just saved.
+    use wakey_ui::pages::settings as b;
+    let labels = &p.texts.labels;
+    let b_labels = b::SettingsLabels {
+        clock: labels.clock.clone(),
+        tabs: [
+            labels.settings_display.clone(),
+            labels.settings_wifi.clone(),
+            labels.settings_photos.clone(),
+            labels.settings_about.clone(),
+        ],
+        photos_on: labels.photos_on.clone(),
+        photos_change: labels.photos_change.clone(),
+        show_all: labels.show_all.clone(),
+        tile_now: labels.tile_now.clone(),
+    };
+    let compare = |name: &str, state: b::SettingsState| {
+        if !p.wanted(name) {
+            return;
+        }
+        let ours = buoyant::render(state, b::view);
+        let slint = &p.buffers.borrow()[p.front.get()];
+        let differ = buoyant::compare(&p.out, name, slint, &ours);
+        println!("         {name}: buoyant differs in {differ} pixels");
+    };
+    let b_rows = |rows: &[(&str, String)]| -> Vec<b::SettingRow> {
+        rows.iter()
+            .map(|(label, value)| b::SettingRow {
+                label: (*label).into(),
+                value: value.clone(),
+            })
+            .collect()
+    };
+    let tab_state = |tab: b::SettingsTab, rows: Vec<b::SettingRow>| b::SettingsState {
+        tab,
+        rows,
+        labels: b_labels.clone(),
+        ..Default::default()
+    };
     settings.set_tab(SettingsTab::Display);
     settings.set_rows(rows(&[
         (&t.sleep, t.sleep_dark.clone()),
@@ -1229,6 +1282,17 @@ fn settings_scenes(p: &Preview) {
     ui.set_page(Page::Settings);
     p.settle();
     p.shot("5-settings");
+    compare(
+        "5-settings",
+        tab_state(
+            b::SettingsTab::Display,
+            b_rows(&[
+                (&t.sleep, t.sleep_dark.clone()),
+                (&t.sleep_after, n(&t.seconds, &60)),
+                (&t.night_pixels, n(&t.percent, &35)),
+            ]),
+        ),
+    );
     settings.set_tab(SettingsTab::Wifi);
     settings.set_rows(rows(&[
         (&t.network, "Home network 5G".into()),
@@ -1239,6 +1303,19 @@ fn settings_scenes(p: &Preview) {
     ]));
     p.settle();
     p.shot("5-settings-wifi");
+    compare(
+        "5-settings-wifi",
+        tab_state(
+            b::SettingsTab::Wifi,
+            b_rows(&[
+                (&t.network, "Home network 5G".into()),
+                (&t.status, t.connected.clone()),
+                (&t.ip, "192.168.1.42".into()),
+                (&t.signal, n(&t.dbm, &-58)),
+                (&t.sync, n(&t.every_hours, &6)),
+            ]),
+        ),
+    );
     settings.set_tab(SettingsTab::About);
     settings.set_rows(rows(&[
         (&t.version, "0.1.0".into()),
@@ -1248,6 +1325,18 @@ fn settings_scenes(p: &Preview) {
     ]));
     p.settle();
     p.shot("5-settings-about");
+    compare(
+        "5-settings-about",
+        tab_state(
+            b::SettingsTab::About,
+            b_rows(&[
+                (&t.version, "0.1.0".into()),
+                (&t.language, t.language_name.clone()),
+                (&t.time_zone, "CET-1CEST,M3.5.0,M10.5.0/3".into()),
+                (&t.location, "47.37, 8.54".into()),
+            ]),
+        ),
+    );
     settings.set_tab(SettingsTab::Photos);
     settings.set_rows(rows(&[]));
     settings.set_photos_on(true);
@@ -1262,7 +1351,7 @@ fn settings_scenes(p: &Preview) {
     let mut strip: Vec<PhotoStripItem> = PHOTO_COLOURS[..4]
         .iter()
         .map(|&(a, b)| PhotoStripItem {
-            image: gradient(182, 102, a, b),
+            image: gradient(182, 104, a, b),
             preparing: false,
             progress: 0.0,
         })
@@ -1279,6 +1368,42 @@ fn settings_scenes(p: &Preview) {
     settings.set_photos_note(t.photos_airdrop.as_str().into());
     p.settle();
     p.shot("5-settings-photos");
+    let change_items: Vec<String> = [1, 5, 15]
+        .iter()
+        .map(|m| n(&t.minutes, m))
+        .chain(std::iter::once(n(&t.hours, &1)))
+        .collect();
+    let mut b_strip: Vec<b::StripItem> = PHOTO_COLOURS[..4]
+        .iter()
+        .map(|&(a, c)| b::StripItem {
+            picture: Some(wakey_ui::picture::insert(wakey_ui::picture::Picture::rgb565(
+                182,
+                104,
+                gradient565(182, 104, a, c),
+            ))),
+            preparing: false,
+            progress: 0.0,
+        })
+        .collect();
+    b_strip[2] = b::StripItem {
+        picture: None,
+        preparing: true,
+        progress: 0.35,
+    };
+    let photos = b::SettingsState {
+        tab: b::SettingsTab::Photos,
+        photos_on: true,
+        photos_change: 1,
+        change_items: change_items.clone(),
+        strip: b_strip,
+        more: 8,
+        now: Some(0),
+        count: n(&t.photos_count, &12),
+        note: t.photos_airdrop.clone(),
+        labels: b_labels.clone(),
+        ..Default::default()
+    };
+    compare("5-settings-photos", photos.clone());
     settings.set_photos_on(false);
     settings.set_photos_count(t.photos_none.as_str().into());
     settings.set_photos_strip(ModelRc::new(VecModel::from(Vec::<PhotoStripItem>::new())));
@@ -1287,6 +1412,18 @@ fn settings_scenes(p: &Preview) {
     settings.set_photos_note(fill(&t.photos_refused, &[("name", &"IMG_0042.HEIC")]).into());
     p.settle();
     p.shot("5-settings-photos-refused");
+    compare(
+        "5-settings-photos-refused",
+        b::SettingsState {
+            photos_on: false,
+            count: t.photos_none.clone(),
+            strip: Vec::new(),
+            more: 0,
+            now: None,
+            note: fill(&t.photos_refused, &[("name", &"IMG_0042.HEIC")]),
+            ..photos
+        },
+    );
 }
 
 /// Umlauts at 40 px on the other pages: a glyph not embedded shows here.

@@ -61,6 +61,15 @@ fn main() {
     println!("cargo:rerun-if-changed={}", ttf.display());
     let bytes = fs::read(&ttf).unwrap_or_else(|e| panic!("{}: {e}", ttf.display()));
     let font = swash::FontRef::from_index(&bytes, 0).expect("Inter Medium");
+    // The full Inter Medium for what the subset above lacks (typographic
+    // quotes and dashes, Latin Extended-A): Slint took such glyphs from a
+    // system font of the machine that built it; this one is the same on
+    // every machine.
+    let fallback_ttf = manifest.join("fonts/Inter-Medium.ttf");
+    println!("cargo:rerun-if-changed={}", fallback_ttf.display());
+    let fallback_bytes =
+        fs::read(&fallback_ttf).unwrap_or_else(|e| panic!("{}: {e}", fallback_ttf.display()));
+    let fallback = swash::FontRef::from_index(&fallback_bytes, 0).expect("Inter Medium (full)");
     // The vertical metrics as Slint reads them (`i-slint-compiler`'s
     // `embed_glyphs`: skrifa, unscaled).
     let metrics = {
@@ -72,7 +81,10 @@ fn main() {
         )
     };
     let upem = f32::from(metrics.units_per_em);
-    let mut context = swash::scale::ScaleContext::new();
+    let mut contexts = [
+        swash::scale::ScaleContext::new(),
+        swash::scale::ScaleContext::new(),
+    ];
 
     let ascii: String = (' '..='~').collect();
     let text = format!(
@@ -117,9 +129,11 @@ fn main() {
         let descent = (px * metrics.descent / upem) as i32;
         let height = (px * (metrics.ascent - metrics.descent) / upem) as i32;
         let line_gap = height - (ascent - descent);
-        let scale = px / upem;
-        let glyph_metrics = font.glyph_metrics(&[]);
-        let mut scaler = context.builder(font).size(px).build();
+        let [main_context, fallback_context] = &mut contexts;
+        let mut scalers = [
+            main_context.builder(font).size(px).build(),
+            fallback_context.builder(fallback).size(px).build(),
+        ];
         let mut chars: Vec<char> = size.chars.chars().collect();
         chars.sort_unstable();
         chars.dedup();
@@ -130,14 +144,22 @@ fn main() {
             // As Slint embeds a glyph (`embed_alpha_map_glyphs`): swash's
             // outline as an alpha map, placed in whole pixels; the advance in
             // 1/64 px, truncated.
-            let id = font.charmap().map(ch);
-            if id == 0 {
+            // The subset's glyph, else the fallback's (its own advance and
+            // placement, as Slint used a fallback font's).
+            let Some((which, f, id)) = [font, fallback]
+                .into_iter()
+                .enumerate()
+                .map(|(i, f)| (i, f, f.charmap().map(ch)))
+                .find(|(_, _, id)| *id != 0)
+            else {
+                println!("cargo:warning=no glyph for {ch:?} (U+{:04X})", ch as u32);
                 continue;
-            }
-            let advance64 = (glyph_metrics.advance_width(id) * scale * 64.0) as i64;
+            };
+            let scale = px / f32::from(f.metrics(&[]).units_per_em);
+            let advance64 = (f.glyph_metrics(&[]).advance_width(id) * scale * 64.0) as i64;
             let image = swash::scale::Render::new(&[swash::scale::Source::Outline])
                 .format(swash::zeno::Format::Alpha)
-                .render(&mut scaler, id);
+                .render(&mut scalers[which], id);
             let (left, top, width, height, data) = match image {
                 Some(i) => {
                     let p = i.placement;

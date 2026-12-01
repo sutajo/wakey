@@ -181,6 +181,7 @@ where
                         .align(Align::Start, Align::Center)
                         .offset(40, 0),
                     ))
+                    .with_alignment(Alignment::TopLeading)
                     .frame_sized(width, ITEM_H)
                 },
             )
