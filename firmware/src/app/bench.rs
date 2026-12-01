@@ -198,3 +198,35 @@ pub async fn run() {
     step("done", 1500).await;
     trace::ENABLED.store(false, Relaxed);
 }
+
+/// Without alarms (no microSD card): sample ones in memory, more than the
+/// list shows (its scroll and swipe steps need them), set hours from now so
+/// none rings during the run. Nothing is saved (a toggle or delete reports
+/// the failure, as it would).
+pub fn with_sample_alarms(mut config: wakey_core::config::Config) -> wakey_core::config::Config {
+    use wakey_core::alarm::AlarmConfig;
+    if !config.alarms.is_empty() {
+        return config;
+    }
+    const NAMES: [&str; 8] = ["Work", "", "Yoga", "Weekend", "Medication", "", "Run", ""];
+    const DAYS: [[u8; 7]; 4] = [
+        [1, 1, 1, 1, 1, 0, 0],
+        [0, 0, 1, 1, 1, 0, 0],
+        [1, 0, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 1, 1],
+    ];
+    let hour = u32::from(crate::clock::moment().local.hour);
+    config.alarms = (0..8u32)
+        .map(|i| AlarmConfig {
+            id: i + 1,
+            name: NAMES[i as usize].into(),
+            enabled: i % 3 != 2,
+            hour: ((hour + 3 + i) % 24) as u8,
+            minute: (i * 7 % 60) as u8,
+            weekdays: DAYS[i as usize % DAYS.len()],
+            ..AlarmConfig::default()
+        })
+        .collect();
+    log::info!("bench: {} sample alarms (not saved)", config.alarms.len());
+    config
+}

@@ -86,7 +86,7 @@ pub fn save(window: &AppWindow, ctx: &Ctx) {
     sound_page::select_tidal(ctx);
     match result {
         Ok(()) => {
-            alarm_list::refresh(window, &ctx.alarm.borrow());
+            alarm_list::refresh(&ctx.alarm.borrow());
             show_page(window, ctx, Page::AlarmList);
         }
         Err(e) => {

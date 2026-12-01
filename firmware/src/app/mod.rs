@@ -171,19 +171,6 @@ impl Ctx {
             }
         }
     }
-
-    /// The same for a callback with two arguments.
-    fn with_args<A: 'static, B: 'static>(
-        self: &Rc<Self>,
-        f: fn(&AppWindow, &Ctx, A, B),
-    ) -> impl Fn(A, B) + 'static {
-        let ctx = self.clone();
-        move |a, b| {
-            if let Some(window) = ctx.window.upgrade() {
-                f(&window, &ctx, a, b);
-            }
-        }
-    }
 }
 
 /// Entry point of the `wakey` binary.
@@ -213,6 +200,9 @@ async fn app(
         Ok(c) => c,
         Err(e) => config_error(display, backlight, e).await,
     };
+    // ui-bench without a card: sample alarms in memory for the list's steps.
+    #[cfg(feature = "ui-bench")]
+    let config = bench::with_sample_alarms(config);
     texts::init(config.language);
     clock::set_time_zone(&config.time_zone);
     // Before the alarms are moved out of `config`.
@@ -263,12 +253,12 @@ async fn app(
     });
     // The saved alarms' TIDAL tracks on the card (downloads if missing).
     sound_page::select_tidal(&ctx);
-    alarm_list::start(&ui, &ctx);
+    alarm_list::start();
     // Rows ready before the list is first opened (rendered in idle time).
-    alarm_list::refresh(&ui, &ctx.alarm.borrow());
+    alarm_list::refresh(&ctx.alarm.borrow());
     // The alarm list and the sound page's list each scroll on a list layer;
     // their pages are never shown together, so they share its buffers.
-    let alarm_layer = alarm_list::layer(&ui);
+    let alarm_layer = alarm_list::layer(&ctx);
     let sound_layer = sound_page::layer(&ui, alarm_layer.buffers());
     let photo_layer = photo_page::layer(&ui, &ctx, alarm_layer.buffers());
     let mut list = SharedLayers::new(vec![

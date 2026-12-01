@@ -147,3 +147,60 @@ where
         Some(rendered)
     }
 }
+
+/// A buoyant view drawn whole into a picture of its own size: a list row,
+/// rendered into the list layer's ring (as Slint's offscreen row windows
+/// were, through the same line sink: backdrop, the view, the dimming).
+pub struct OffscreenScene<S, V: View<Color, S>, F> {
+    scene: core::cell::RefCell<Scene<S, V, F>>,
+    width: u32,
+    height: u32,
+    start: Instant,
+}
+
+impl<S, V, F> OffscreenScene<S, V, F>
+where
+    S: 'static,
+    V: View<Color, S>,
+    V::FocusTree: DefaultFocus,
+    V::Renderables: AnimatedJoin,
+    F: Fn(&S) -> V,
+{
+    pub fn new(state: S, view: F, width: u32, height: u32) -> Self {
+        Self {
+            scene: core::cell::RefCell::new(Scene::with_size(state, view, width, height)),
+            width,
+            height,
+            start: Instant::now(),
+        }
+    }
+
+    /// Changes what the next render shows.
+    pub fn update(&self, f: &dyn Fn(&mut S)) {
+        f(&mut self.scene.borrow_mut().state_mut());
+    }
+}
+
+impl<S, V, F> super::screen::Offscreen for OffscreenScene<S, V, F>
+where
+    S: 'static,
+    V: View<Color, S>,
+    V::FocusTree: DefaultFocus,
+    V::Renderables: AnimatedJoin,
+    F: Fn(&S) -> V,
+{
+    fn render(&self, rot: &mut PpaRotator, target: Target) {
+        let mut scene = self.scene.borrow_mut();
+        let now = Duration::from_micros(self.start.elapsed().as_micros());
+        scene.record(now, &mut Region::default());
+        let w = self.width as usize;
+        rot.begin(target);
+        for y in 0..self.height as usize {
+            let px = rot.line(y, 0..w);
+            backdrop::fill(y, 0..w, px);
+            raster::render_span(scene.list(), y as i32, 0, px);
+            dim::apply(px, 0, y);
+        }
+        rot.finish();
+    }
+}

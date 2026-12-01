@@ -11,7 +11,7 @@
 //! buffers.
 
 use super::screens::Page as SlintPage;
-use super::{Ctx, alarm_page, clock_screen, name_page, settings_page};
+use super::{Ctx, alarm_list, alarm_page, clock_screen, name_page, settings_page};
 use crate::display::ppa::{PpaRotator, Target};
 use crate::ui::buoyant::BuoyantScreen;
 use crate::ui::dim;
@@ -28,6 +28,7 @@ use wakey_ui::buoyant::match_view;
 use wakey_ui::buoyant::render::AnimatedJoin;
 use wakey_ui::buoyant::view::prelude::*;
 use wakey_ui::pages::alarm::{self, AlarmState};
+use wakey_ui::pages::alarm_list::{self as list_page, AlarmListState};
 use wakey_ui::pages::clock::{self, ClockState};
 use wakey_ui::pages::name::{self, NameState};
 use wakey_ui::pages::settings::{self, SettingsState};
@@ -36,6 +37,7 @@ use wakey_ui::pages::settings::{self, SettingsState};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Clock,
+    AlarmList,
     Alarm,
     Name,
     Settings,
@@ -46,6 +48,7 @@ impl Page {
     fn of(page: SlintPage) -> Option<Self> {
         match page {
             SlintPage::Clock => Some(Self::Clock),
+            SlintPage::AlarmList => Some(Self::AlarmList),
             SlintPage::Alarm => Some(Self::Alarm),
             SlintPage::Name => Some(Self::Name),
             SlintPage::Settings => Some(Self::Settings),
@@ -60,6 +63,7 @@ pub struct UiState {
     /// The page shown, if it is buoyant's.
     pub page: Option<Page>,
     pub clock: ClockState,
+    pub alarm_list: AlarmListState,
     pub alarm: AlarmState,
     pub name: NameState,
     pub settings: SettingsState,
@@ -69,6 +73,9 @@ pub struct UiState {
 pub fn view(s: &UiState) -> impl View<Color, UiState> + use<> {
     match_view!(s.page, {
         Some(Page::Clock) => Lens::new(clock::view(&s.clock), |s: &mut UiState| &mut s.clock),
+        Some(Page::AlarmList) => Lens::new(list_page::view(&s.alarm_list), |s: &mut UiState| {
+            &mut s.alarm_list
+        }),
         Some(Page::Alarm) => Lens::new(alarm::view(&s.alarm), |s: &mut UiState| &mut s.alarm),
         Some(Page::Name) => Lens::new(name::view(&s.name), |s: &mut UiState| &mut s.name),
         Some(Page::Settings) => Lens::new(settings::view(&s.settings), |s: &mut UiState| {
@@ -179,6 +186,12 @@ where
 
     /// Hands the pages' actions to their view models.
     fn dispatch(&mut self) {
+        if !self.pages.state().alarm_list.actions.is_empty() {
+            let actions = core::mem::take(&mut self.pages.state_mut().alarm_list.actions);
+            for action in actions {
+                alarm_list::on_action(&self.ctx, action);
+            }
+        }
         if !self.pages.state().clock.actions.is_empty() {
             let actions = core::mem::take(&mut self.pages.state_mut().clock.actions);
             for action in actions {
@@ -307,6 +320,9 @@ where
         all: bool,
         poll: &mut dyn FnMut(),
     ) -> Option<Rendered> {
+        // What the list layer posted in this round (a scroll handed back)
+        // shows in this frame, as Slint drew a property set then.
+        self.apply_posted();
         let all = all || self.owed > 0;
         if all {
             // Slint renders only a window it knows to be dirty.
