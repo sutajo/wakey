@@ -153,9 +153,9 @@ pub fn view(s: &NameState) -> impl View<Color, NameState> + use<> {
                 true,
                 None,
                 true,
+                240,
                 |s: &mut NameState| s.actions.push(NameAction::Cancel),
             )
-            .frame_sized(240, 88)
             .offset(24, 20),
             button(
                 s.labels.done.clone(),
@@ -163,9 +163,9 @@ pub fn view(s: &NameState) -> impl View<Color, NameState> + use<> {
                 true,
                 None,
                 true,
+                240,
                 |s: &mut NameState| s.actions.push(NameAction::Done),
             )
-            .frame_sized(240, 88)
             .offset(w - 264, 20),
             field(s),
         ))

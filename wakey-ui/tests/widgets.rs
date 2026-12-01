@@ -59,27 +59,27 @@ fn gallery(s: &Gallery) -> impl View<Color, Gallery> + use<> {
                 true,
                 None,
                 false,
+                200,
                 |g: &mut Gallery| g.taps.push("save"),
-            )
-            .frame_sized(200, 88),
+            ),
             button(
                 "Cancel".into(),
                 ButtonKind::Ghost,
                 true,
                 None,
                 true,
+                200,
                 |g: &mut Gallery| g.taps.push("cancel"),
-            )
-            .frame_sized(200, 88),
+            ),
             button(
                 "Delete".into(),
                 ButtonKind::Danger,
                 false,
                 Some(IconKind::Trash),
                 false,
+                260,
                 |g: &mut Gallery| g.taps.push("delete"),
-            )
-            .frame_sized(260, 88),
+            ),
         ))
         .with_spacing(24),
         HStack::new((

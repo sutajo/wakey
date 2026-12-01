@@ -465,9 +465,9 @@ pub fn view(s: &AlarmListState) -> impl View<Color, AlarmListState> + use<> {
             true,
             Some(IconKind::Plus),
             true,
+            240,
             |s: &mut AlarmListState| s.actions.push(ListAction::Add),
         )
-        .frame_sized(240, 88)
         .offset(crate::scene::WIDTH as i32 - 264, 20),
         error,
         empty,

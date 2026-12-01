@@ -388,13 +388,34 @@ impl slint::platform::software_renderer::LineBufferProvider for Lines<'_> {
     }
 }
 
+/// Lines of a picture `.1` pixels wide.
+struct RowLines<'a>(&'a mut [Rgb565Pixel], usize);
+
+impl slint::platform::software_renderer::LineBufferProvider for RowLines<'_> {
+    type TargetPixel = Rgb565Pixel;
+    fn process_line(
+        &mut self,
+        line: usize,
+        range: core::ops::Range<usize>,
+        render_fn: impl FnOnce(&mut [Rgb565Pixel]),
+    ) {
+        let w = self.1;
+        render_fn(&mut self.0[line * w + range.start..line * w + range.end]);
+    }
+}
+
 impl Preview {
     /// Saves the photo grid page with its rows pasted in at `scroll`, as
     /// the firmware's list layer shows them (the page leaves the area
     /// blank); none while the question covers it.
-    fn shot_grid(&self, name: &str, tiles: &[PhotoTile], scroll: usize) {
+    fn shot_grid(
+        &self,
+        name: &str,
+        tiles: &[PhotoTile],
+        scroll: usize,
+    ) -> Option<Vec<Rgb565Pixel>> {
         if !self.wanted(name) {
-            return;
+            return None;
         }
         let mut screen = self.render();
         if !self.ui.global::<PhotoGrid>().get_confirming() {
@@ -413,7 +434,11 @@ impl Preview {
                 let mut pixels = vec![Rgb565Pixel::default(); w * pitch];
                 self.photo_row_window.request_redraw();
                 self.photo_row_window.draw_if_needed(|r| {
-                    r.render(&mut pixels, w);
+                    if self.by_line {
+                        r.render_by_line(RowLines(&mut pixels, w));
+                    } else {
+                        r.render(&mut pixels, w);
+                    }
                 });
                 for y in 0..pitch {
                     let content_y = i * pitch + y;
@@ -428,6 +453,7 @@ impl Preview {
         }
         let path = self.save(name, &screen);
         println!("         {}", path.display());
+        Some(screen)
     }
 }
 
@@ -516,6 +542,50 @@ const PHOTO_COLOURS: [([u8; 3], [u8; 3]); 12] = [
     ([224, 163, 163], [58, 32, 48]),
 ];
 
+/// The photo grid on buoyant: the page, and the rows from `tiles` pasted
+/// in at `scroll` as the list layer shows them (none while the question
+/// covers it).
+fn buoyant_grid(
+    page: &wakey_ui::pages::photos::PhotosState,
+    row: &wakey_ui::pages::photos::PhotoRow,
+    tiles: &[wakey_ui::pages::photos::Tile],
+    scroll: usize,
+) -> Vec<Rgb565Pixel> {
+    use wakey_ui::pages::photos::{self as ph, HEIGHT, PITCH, PhotoRow, WIDTH, X, Y};
+    let mut screen = buoyant::render(page.clone(), ph::view);
+    if page.confirming {
+        return screen;
+    }
+    let (x0, y0, w, h, pitch) = (
+        X as usize,
+        Y as usize,
+        WIDTH as usize,
+        HEIGHT as usize,
+        PITCH as usize,
+    );
+    for (i, chunk) in tiles.chunks(4).enumerate() {
+        let pixels = buoyant::render_scene(
+            PhotoRow {
+                tiles: chunk.to_vec(),
+                ..row.clone()
+            },
+            ph::photo_row,
+            (WIDTH, PITCH),
+            |_| {},
+            Duration::ZERO,
+        );
+        for y in 0..pitch {
+            let content_y = i * pitch + y;
+            if content_y < scroll || content_y - scroll >= h {
+                continue;
+            }
+            let sy = y0 + content_y - scroll;
+            screen[sy * W + x0..sy * W + x0 + w].copy_from_slice(&pixels[y * w..(y + 1) * w]);
+        }
+    }
+    screen
+}
+
 fn photo_grid_scenes(p: &Preview) {
     let ui = &p.ui;
     let grid = ui.global::<PhotoGrid>();
@@ -553,6 +623,80 @@ fn photo_grid_scenes(p: &Preview) {
         tiles.push(failed);
         tiles
     };
+    // The same on buoyant.
+    use wakey_ui::pages::photos as ph;
+    let l_ = &p.texts.labels;
+    let thumbs: Vec<_> = PHOTO_COLOURS
+        .iter()
+        .map(|&(a, b)| {
+            wakey_ui::picture::insert(wakey_ui::picture::Picture::rgb565(
+                tw as u16,
+                th as u16,
+                gradient565(tw, th, a, b),
+            ))
+        })
+        .collect();
+    let row = ph::PhotoRow {
+        tiles: Vec::new(),
+        labels: ph::TileLabels {
+            now: l_.tile_now.clone(),
+            failed: l_.tile_failed.clone(),
+        },
+        caps: Some(ph::corner_caps()),
+    };
+    let our_tiles = |selected: &[usize]| {
+        let mut tiles: Vec<ph::Tile> = thumbs
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| ph::Tile {
+                kind: ph::TileKind::Photo,
+                picture: Some(id),
+                selected: selected.contains(&i),
+                now: i == 0,
+                ..Default::default()
+            })
+            .collect();
+        tiles.push(ph::Tile {
+            kind: ph::TileKind::Preparing,
+            name: "IMG_0090.jpg".into(),
+            progress: 0.35,
+            ..Default::default()
+        });
+        tiles.push(ph::Tile {
+            kind: ph::TileKind::Receiving,
+            name: "IMG_0091.jpg".into(),
+            progress: 0.64,
+            ..Default::default()
+        });
+        tiles.push(ph::Tile {
+            kind: ph::TileKind::Failed,
+            name: "IMG_0088.jpg".into(),
+            selected: selected.contains(&14),
+            ..Default::default()
+        });
+        tiles
+    };
+    let mut page = ph::PhotosState {
+        title: fill(&t.photos_count, &[("n", &13)]),
+        labels: ph::PhotosLabels {
+            settings: l_.settings.clone(),
+            delete: l_.delete.clone(),
+            cancel: l_.cancel.clone(),
+            photos_removed: l_.photos_removed.clone(),
+        },
+        ..Default::default()
+    };
+    let compare = |name: &str,
+                   slint: Option<Vec<Rgb565Pixel>>,
+                   page: &ph::PhotosState,
+                   tiles: &[ph::Tile],
+                   scroll: usize| {
+        if let Some(slint) = slint {
+            let ours = buoyant_grid(page, &row, tiles, scroll);
+            let differ = buoyant::compare(&p.out, name, &slint, &ours);
+            println!("         {name}: buoyant differs in {differ} pixels");
+        }
+    };
     ui.set_page(Page::Photos);
     grid.set_title(fill(&t.photos_count, &[("n", &13)]).into());
     grid.set_can_delete(false);
@@ -560,17 +704,24 @@ fn photo_grid_scenes(p: &Preview) {
     // Scrolled to its end: the first row's last lines at the top.
     let pitch = l.get_pitch() as usize;
     let end = 4 * pitch - l.get_height() as usize;
-    p.shot_grid("6-photos", &tiles(&[]), end);
+    let shot = p.shot_grid("6-photos", &tiles(&[]), end);
+    compare("6-photos", shot, &page, &our_tiles(&[]), end);
     // Selected side by side and one above the other: the dark gap stays.
     let selected = [1, 2, 5, 6];
     grid.set_title(fill(&t.photos_selected, &[("n", &4), ("total", &13)]).into());
     grid.set_can_delete(true);
     p.settle();
-    p.shot_grid("6-photos-selected", &tiles(&selected), 0);
+    let shot = p.shot_grid("6-photos-selected", &tiles(&selected), 0);
+    page.title = fill(&t.photos_selected, &[("n", &4), ("total", &13)]);
+    page.can_delete = true;
+    compare("6-photos-selected", shot, &page, &our_tiles(&selected), 0);
     grid.set_question(fill(&t.photos_delete_question, &[("n", &4)]).into());
     grid.set_confirming(true);
     p.settle();
-    p.shot_grid("6-photos-confirm", &tiles(&selected), 0);
+    let shot = p.shot_grid("6-photos-confirm", &tiles(&selected), 0);
+    page.question = fill(&t.photos_delete_question, &[("n", &4)]);
+    page.confirming = true;
+    compare("6-photos-confirm", shot, &page, &our_tiles(&selected), 0);
     grid.set_confirming(false);
 }
 

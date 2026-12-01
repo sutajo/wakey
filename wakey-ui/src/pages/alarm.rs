@@ -274,9 +274,9 @@ pub fn view(s: &AlarmState) -> impl View<Color, AlarmState> + use<> {
             true,
             None,
             true,
+            240,
             |s: &mut AlarmState| s.actions.push(AlarmAction::Cancel),
         )
-        .frame_sized(240, 88)
         .offset(24, 20),
         button(
             l.save.clone(),
@@ -284,9 +284,9 @@ pub fn view(s: &AlarmState) -> impl View<Color, AlarmState> + use<> {
             s.any_day && s.changed,
             None,
             true,
+            240,
             |s: &mut AlarmState| s.actions.push(AlarmAction::Save),
         )
-        .frame_sized(240, 88)
         .offset(crate::scene::WIDTH as i32 - 264, 20),
         RoundedRectangle::new(22)
             .foreground_color(SURFACE)

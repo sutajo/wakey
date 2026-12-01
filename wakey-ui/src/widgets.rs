@@ -6,7 +6,7 @@
 
 use crate::color::Color;
 use crate::font::{INTER_30, INTER_40};
-use crate::icon::{IconKind, icon};
+use crate::icon::{IconKind, icon, icon_shifted};
 use crate::label::{Align, label};
 use crate::pointer::{Gesture, Pointer};
 use crate::theme::{
@@ -28,21 +28,27 @@ pub enum ButtonKind {
     Danger,
 }
 
-/// A text button, 88 px high and as wide as it is offered, with an optional
-/// icon left of the text. Disabled: still a button (grey, its text faint),
-/// not bare text, and touches do nothing. With `on_press` it acts when
-/// touched, not when released (buttons that change the page).
+/// A text button, `width` × 88, with an optional icon left of the text, the
+/// two centred. Disabled: still a button (grey, its text faint), not bare
+/// text, and touches do nothing. With `on_press` it acts when touched, not
+/// when released (buttons that change the page).
 pub fn button<S, A>(
     text: String,
     kind: ButtonKind,
     enabled: bool,
     icon_kind: Option<IconKind>,
     on_press: bool,
+    width: u32,
     action: A,
 ) -> impl View<Color, S> + use<S, A>
 where
     A: Fn(&mut S),
 {
+    // An odd space beside icon and text puts them on a half pixel in
+    // Slint's layout: the text's glyphs snap to whole pixels, the icon's
+    // path is drawn there (`icon_shifted`).
+    let content = icon_kind.map_or(0, |_| 36 + 16) + INTER_40.width(&text);
+    let half = width.saturating_sub(content) % 2 == 1;
     let b = Button::new(
         move |s: &mut S| {
             if enabled {
@@ -70,15 +76,14 @@ where
             ZStack::new((
                 RoundedRectangle::new(44).foreground_color(background),
                 HStack::new((
-                    icon_kind.map(|k| icon(k, 36).foreground_color(fg)),
+                    icon_kind.map(|k| icon_shifted(k, 36, half, false).foreground_color(fg)),
                     label(text.clone(), &INTER_40, fg)
                         .size(None, Some(88))
                         .align(Align::Start, Align::Center),
                 ))
                 .with_spacing(16),
             ))
-            .frame()
-            .with_height(88)
+            .frame_sized(width, 88)
         },
     );
     if on_press { b.acting_on_press() } else { b }

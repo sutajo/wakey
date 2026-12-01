@@ -266,17 +266,30 @@ const ICON_RENDERS: &[(&str, u32, u32)] = &[
     ("Check", 64, 45),
 ];
 
+/// Icons Slint draws half a pixel off the whole pixels (a centred layout
+/// with an odd space left): (kind, or "*"; size; weight × 10; the shift
+/// in half pixels, x and y). Its path is drawn there, its geometry rounded.
+const ICON_SHIFTED: &[(&str, u32, u32, i8, i8)] = &[
+    // A button's icon when the space beside its content is odd.
+    ("*", 36, 32, -1, 0),
+    // A photo being prepared, in a grid tile (159 px high).
+    ("Photo", 56, 32, 0, -1),
+];
+
 /// An icon's coverage, `size × size`: the viewbox fitted into the size less
 /// the stroke weight, half a weight in from the edges, stroked with butt
 /// caps and mitred joins (limit 4) or filled non-zero: as Slint's `Path`
 /// with `fit` (`i-slint-core` `fitted_path_events`) and zeno, which its
 /// renderer drew paths with.
-fn icon_mask(path: &str, filled: bool, size: u32, weight: f32) -> Vec<u8> {
+fn icon_mask(path: &str, filled: bool, size: u32, weight: f32, shift: (f32, f32)) -> Vec<u8> {
     use lyon_path::Event;
     use zeno::{Cap, Command, Fill, Join, Mask, Stroke, Style, Vector};
     let scale = (size as f32 - weight).max(0.0) / 24.0;
     let off = weight / 2.0;
-    let map = |p: lyon_path::math::Point| Vector::new(p.x * scale + off, p.y * scale + off);
+    // The offset as Slint's renderer has it: half the stroke plus where the
+    // layout put the icon off the whole pixels, added to each point at once.
+    let (off_x, off_y) = (off + shift.0, off + shift.1);
+    let map = |p: lyon_path::math::Point| Vector::new(p.x * scale + off_x, p.y * scale + off_y);
     // Parsed as `i-slint-core`'s `PathData::Commands`, then turned into
     // zeno's commands as Slint's renderer does (`path.rs`).
     let mut builder = lyon_path::Path::builder();
@@ -324,13 +337,24 @@ fn icon_mask(path: &str, filled: bool, size: u32, weight: f32) -> Vec<u8> {
 fn icons(out: &Path) {
     let mut coverage = Vec::new();
     let mut table = String::new();
-    for &(only, size, weight_x10) in ICON_RENDERS {
+    let renders = ICON_RENDERS
+        .iter()
+        .map(|&(only, size, weight)| (only, size, weight, 0, 0))
+        .chain(ICON_SHIFTED.iter().copied());
+    for (only, size, weight_x10, half_x, half_y) in renders {
         for &(kind, path, filled) in ICONS.iter().filter(|(k, _, _)| only == "*" || *k == only) {
             let offset = coverage.len();
-            coverage.extend(icon_mask(path, filled, size, weight_x10 as f32 / 10.0));
+            let shift = (f32::from(half_x) / 2.0, f32::from(half_y) / 2.0);
+            coverage.extend(icon_mask(
+                path,
+                filled,
+                size,
+                weight_x10 as f32 / 10.0,
+                shift,
+            ));
             writeln!(
                 table,
-                "    IconMap {{ kind: IconKind::{kind}, size: {size}, weight_x10: {weight_x10}, offset: {offset} }},"
+                "    IconMap {{ kind: IconKind::{kind}, size: {size}, weight_x10: {weight_x10}, shift: ({half_x}, {half_y}), offset: {offset} }},"
             )
             .expect("write");
         }

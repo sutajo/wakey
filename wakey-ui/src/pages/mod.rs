@@ -7,4 +7,5 @@ pub mod alarm_list;
 pub mod clock;
 pub mod config_error;
 pub mod name;
+pub mod photos;
 pub mod settings;

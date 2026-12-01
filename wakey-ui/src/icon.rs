@@ -32,6 +32,9 @@ pub struct IconMap {
     pub kind: IconKind,
     pub size: u16,
     pub weight_x10: u16,
+    /// Half pixels it is drawn off the whole pixels (x, y): where Slint
+    /// draws it so.
+    pub shift: (i8, i8),
     pub offset: u32,
 }
 
@@ -45,12 +48,23 @@ pub const WEIGHT: u16 = 32;
 /// says so in debug builds, if that size and weight were not pre-rendered
 /// (`ICON_RENDERS` in `build.rs`).
 pub fn icon_weighted(kind: IconKind, size: u16, weight_x10: u16) -> Custom {
-    let index = ICON_MAPS
-        .iter()
-        .position(|m| m.kind == kind && m.size == size && m.weight_x10 == weight_x10);
+    find(kind, size, weight_x10, (0, 0))
+}
+
+/// [`icon`] drawn half a pixel up and/or left of its box (`half_x`,
+/// `half_y`): where Slint draws an icon its layout places on a half pixel
+/// (pre-rendered in `ICON_SHIFTED`).
+pub fn icon_shifted(kind: IconKind, size: u16, half_x: bool, half_y: bool) -> Custom {
+    find(kind, size, WEIGHT, (-i8::from(half_x), -i8::from(half_y)))
+}
+
+fn find(kind: IconKind, size: u16, weight_x10: u16, shift: (i8, i8)) -> Custom {
+    let index = ICON_MAPS.iter().position(|m| {
+        m.kind == kind && m.size == size && m.weight_x10 == weight_x10 && m.shift == shift
+    });
     debug_assert!(
         index.is_some(),
-        "icon {kind:?} at {size} px, weight {weight_x10}: add it to ICON_RENDERS"
+        "icon {kind:?} at {size} px, weight {weight_x10}, shift {shift:?}: add it to ICON_RENDERS"
     );
     Custom::new(
         index.map_or(u32::MAX, |i| ICON | i as u32),
