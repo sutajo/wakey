@@ -78,6 +78,8 @@ where
             Phase::Up => TouchPhase::Ended,
         };
         self.touching = (ev.phase != Phase::Up).then_some((x, y));
+        // A wheel's flick needs the touch's time, not the last frame's.
+        self.scene.set_time(self.now());
         self.scene.touch(phase, x, y);
     }
 

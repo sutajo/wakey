@@ -35,6 +35,8 @@ const LOWER_LIST: (f32, f32) = (640.0, 600.0);
 /// The alarm page's minute wheel, and "Cancel".
 const MINUTE_WHEEL: (f32, f32) = (420.0, 450.0);
 const ALARM_CANCEL: (f32, f32) = (140.0, 64.0);
+/// The alarm page's Monday chip.
+const MONDAY_CHIP: (f32, f32) = (588.0, 428.0);
 /// The list's "+ New", the alarm page's Name row, and on the name page
 /// (buoyant's) the keys W, a, k, e (English rows) and "Done".
 const NEW_ALARM: (f32, f32) = (1136.0, 64.0);
@@ -174,7 +176,13 @@ pub async fn run() {
     }
     step("name done", 1000).await;
     tap(NAME_DONE).await;
-    step("alarm cancel", 1500).await;
+    // Back on the new alarm (buoyant): a day, then the minute wheel turned
+    // with momentum (it clicks and coasts).
+    step("day chip", 1500).await;
+    tap(MONDAY_CHIP).await;
+    step("new alarm wheel", 1000).await;
+    drag(MINUTE_WHEEL, (0.0, -200.0), 20).await;
+    step("alarm cancel", 2500).await;
     tap(ALARM_CANCEL).await;
     // Opens an alarm and turns the minute wheel: the log shows
     // `click: amplifier on` (the clicks reach the speaker's driver).

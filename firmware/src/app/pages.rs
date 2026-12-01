@@ -11,7 +11,7 @@
 //! buffers.
 
 use super::screens::Page as SlintPage;
-use super::{Ctx, name_page, settings_page};
+use super::{Ctx, alarm_page, name_page, settings_page};
 use crate::display::ppa::{PpaRotator, Target};
 use crate::ui::buoyant::BuoyantScreen;
 use crate::ui::dim;
@@ -19,6 +19,7 @@ use crate::ui::input::TouchEvent;
 use crate::ui::platform::SlintScreen;
 use crate::ui::screen::{Rendered, Screen};
 use core::time::Duration;
+use embassy_time::Instant;
 use std::cell::RefCell;
 use std::rc::Rc;
 use wakey_ui::Color;
@@ -26,12 +27,14 @@ use wakey_ui::buoyant::focus::DefaultFocus;
 use wakey_ui::buoyant::match_view;
 use wakey_ui::buoyant::render::AnimatedJoin;
 use wakey_ui::buoyant::view::prelude::*;
+use wakey_ui::pages::alarm::{self, AlarmState};
 use wakey_ui::pages::name::{self, NameState};
 use wakey_ui::pages::settings::{self, SettingsState};
 
 /// The pages buoyant shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Alarm,
     Name,
     Settings,
 }
@@ -40,6 +43,7 @@ impl Page {
     /// The buoyant page for Slint's `page`, if it has moved over.
     fn of(page: SlintPage) -> Option<Self> {
         match page {
+            SlintPage::Alarm => Some(Self::Alarm),
             SlintPage::Name => Some(Self::Name),
             SlintPage::Settings => Some(Self::Settings),
             _ => None,
@@ -52,6 +56,7 @@ impl Page {
 pub struct UiState {
     /// The page shown, if it is buoyant's.
     pub page: Option<Page>,
+    pub alarm: AlarmState,
     pub name: NameState,
     pub settings: SettingsState,
 }
@@ -59,6 +64,7 @@ pub struct UiState {
 /// The buoyant pages: the one shown, or nothing (Slint has the screen).
 pub fn view(s: &UiState) -> impl View<Color, UiState> + use<> {
     match_view!(s.page, {
+        Some(Page::Alarm) => Lens::new(alarm::view(&s.alarm), |s: &mut UiState| &mut s.alarm),
         Some(Page::Name) => Lens::new(name::view(&s.name), |s: &mut UiState| &mut s.name),
         Some(Page::Settings) => Lens::new(settings::view(&s.settings), |s: &mut UiState| {
             &mut s.settings
@@ -85,10 +91,25 @@ pub fn set_page(page: SlintPage) {
     post(move |s| s.page = ours);
 }
 
+/// The buoyant pages, built in their own frame and boxed.
+#[inline(never)]
+fn boxed<V, F>(view: F) -> Box<BuoyantScreen<UiState, V, F>>
+where
+    V: View<Color, UiState>,
+    V::FocusTree: DefaultFocus,
+    V::Renderables: AnimatedJoin,
+    F: Fn(&UiState) -> V,
+{
+    Box::new(BuoyantScreen::new(UiState::default(), view))
+}
+
 /// The render loop's screen: Slint's window, or the buoyant page.
 pub struct AppScreen<V: View<Color, UiState>, F> {
     slint: SlintScreen,
-    pages: BuoyantScreen<UiState, V, F>,
+    /// On the heap: with its view and render trees it is ~10 KB, which
+    /// built and moved through the `app` task's frames overflowed its
+    /// stack (Slint's path rendering on top).
+    pages: Box<BuoyantScreen<UiState, V, F>>,
     ctx: Rc<Ctx>,
     /// Buoyant has the screen.
     on_buoyant: bool,
@@ -96,6 +117,8 @@ pub struct AppScreen<V: View<Color, UiState>, F> {
     /// buffers hold the other one's picture).
     owed: u8,
     dim_seen: u32,
+    /// The alarm page's wheels' last step (they move after a flick).
+    wheel_at: Instant,
 }
 
 impl<V, F> AppScreen<V, F>
@@ -108,11 +131,12 @@ where
     pub fn new(slint: SlintScreen, view: F, ctx: Rc<Ctx>) -> Self {
         Self {
             slint,
-            pages: BuoyantScreen::new(UiState::default(), view),
+            pages: boxed(view),
             ctx,
             on_buoyant: false,
             owed: 0,
             dim_seen: dim::epoch(),
+            wheel_at: Instant::now(),
         }
     }
 
@@ -128,8 +152,27 @@ where
         }
     }
 
+    /// The alarm page's wheels move by themselves (after a flick).
+    fn wheels_moving(&self) -> bool {
+        let s = self.pages.state();
+        s.page == Some(Page::Alarm) && s.alarm.moving()
+    }
+
+    /// Time until the wheels' next step is due.
+    fn wheel_due(&self) -> Duration {
+        let since = Duration::from_micros(self.wheel_at.elapsed().as_micros());
+        wakey_ui::wheel::TICK.saturating_sub(since)
+    }
+
     /// Hands the pages' actions to their view models.
     fn dispatch(&mut self) {
+        if !self.pages.state().alarm.actions.is_empty() {
+            let time = self.pages.state().alarm.time();
+            let actions = core::mem::take(&mut self.pages.state_mut().alarm.actions);
+            for action in actions {
+                alarm_page::on_action(&self.ctx, action, time);
+            }
+        }
         if !self.pages.state().name.actions.is_empty() {
             let actions = core::mem::take(&mut self.pages.state_mut().name.actions);
             for action in actions {
@@ -195,6 +238,15 @@ where
         if dim::changed_since(&mut self.dim_seen) && self.on_buoyant {
             self.owed = 2;
         }
+        // The wheels' motion, a step per tick, as Slint's 16 ms timer ran
+        // it: the first a tick after the release.
+        if !self.wheels_moving() {
+            self.wheel_at = Instant::now();
+        } else if self.wheel_due().is_zero() {
+            self.wheel_at = Instant::now();
+            self.pages.state_mut().alarm.tick();
+            self.dispatch();
+        }
     }
 
     fn animating(&self) -> bool {
@@ -206,7 +258,12 @@ where
     }
 
     fn next_timer(&self) -> Option<Duration> {
-        self.slint.next_timer()
+        let slint = self.slint.next_timer();
+        if self.wheels_moving() {
+            let due = self.wheel_due();
+            return Some(slint.map_or(due, |t| t.min(due)));
+        }
+        slint
     }
 
     fn request_redraw(&mut self) {

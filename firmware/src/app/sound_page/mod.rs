@@ -243,7 +243,7 @@ pub fn start(window: &AppWindow, ctx: &Rc<Ctx>) {
     let picker = window.global::<SoundPicker>();
 
     picker.on_back(ctx.with(|window, ctx| {
-        alarm_page::fill(window, ctx);
+        alarm_page::fill(ctx);
         show_page(window, ctx, Page::Alarm);
     }));
     picker.on_select_tab(ctx.with_arg(|window, ctx, tab: SoundTab| {

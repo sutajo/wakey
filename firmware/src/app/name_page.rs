@@ -67,7 +67,7 @@ pub fn on_action(ctx: &Ctx, action: NameAction) {
         NameAction::Done => {
             let name = ctx.name.borrow().trim().to_string();
             ctx.draft.borrow_mut().name = name;
-            alarm_page::fill(&window, ctx);
+            alarm_page::fill(ctx);
             show_page(&window, ctx, Page::Alarm);
         }
         NameAction::Cancel => show_page(&window, ctx, Page::Alarm),

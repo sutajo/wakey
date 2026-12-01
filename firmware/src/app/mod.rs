@@ -276,7 +276,7 @@ async fn app(
         Box::new(sound_layer),
         Box::new(photo_layer),
     ]);
-    alarm_page::start(&ui, &ctx);
+    alarm_page::start();
     sound_page::start(&ui, &ctx);
     photo_page::start(&ui, &ctx);
     let _idle = close_when_idle(&ctx);
@@ -406,7 +406,7 @@ fn close_when_idle(ctx: &Rc<Ctx>) -> Timer {
                 );
                 show_page(window, ctx, Page::Clock);
             } else if page == Page::Alarm {
-                alarm_page::fill(window, ctx);
+                alarm_page::fill(ctx);
                 // Keeps the speaker on while the wheels are shown.
                 ctx.click.wake();
             }
