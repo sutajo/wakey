@@ -306,6 +306,20 @@ where
         let mut sublayouts: heapless::Vec<ResolvedLayout<V::Sublayout>, N> = heapless::Vec::new();
         let mut subview_stages: heapless::Vec<(i8, bool), N> = heapless::Vec::new();
 
+        // wakey patch: one state per item, also when the items changed since
+        // the state was built (upstream keeps the first count: a list that
+        // grew had items without a state, and a touch on it indexed past the
+        // state and panicked).
+        state.truncate(self.items.len());
+        for item in self.items.iter().skip(state.len()) {
+            if state
+                .push((self.build_view)(item).build_state(captures))
+                .is_err()
+            {
+                break;
+            }
+        }
+
         // fill sublayouts with an initial garbage layout
         // TODO: guess there are no empty views, often no extra work needed?
         for (i, item) in self.items.iter().enumerate() {
@@ -407,6 +421,10 @@ where
         use crate::event::Event;
         use crate::focus::{FocusAction, FocusDirection};
 
+        // wakey patch: the items that have a state and a render node (all of
+        // them, unless there are more than `N`).
+        let len = self.items.len().min(state.len()).min(render_tree.len());
+
         // Handle focus events specially - they need to route through the focus tree
         if let Event::Focus {
             action: focus_event,
@@ -416,10 +434,10 @@ where
             // Get the current focused index, resolving the usize::MAX sentinel to the actual last index
             let mut current = if focus.index == usize::MAX {
                 // Sentinel for "last" - resolve to actual last index
-                if self.items.is_empty() {
+                if len == 0 {
                     return EventResult::Deferred;
                 }
-                let last_index = self.items.len() - 1;
+                let last_index = len - 1;
                 focus.index = last_index;
                 last_index
             } else {
@@ -432,7 +450,7 @@ where
 
             loop {
                 // Ensure current index is valid
-                if current >= self.items.len() {
+                if current >= len {
                     return EventResult::Deferred;
                 }
 
@@ -471,7 +489,7 @@ where
                     | FocusAction::Next => {
                         // Advance to next child
                         current += 1;
-                        if current >= self.items.len() {
+                        if current >= len {
                             return EventResult::Deferred;
                         }
                         focus.index = current;
@@ -500,7 +518,7 @@ where
             if focus.index == usize::MAX {
                 return EventResult::Deferred;
             }
-            if focus.index >= self.items.len() {
+            if focus.index >= len {
                 return EventResult::Deferred;
             }
             let item = &self.items[focus.index];
@@ -516,10 +534,13 @@ where
         }
 
         // For non-focus events (touch, scroll, etc.), use DFS approach
-        for (i, item) in self.items.iter().enumerate() {
+        let items = self
+            .items
+            .iter()
+            .zip(state.iter_mut())
+            .zip(render_tree.iter_mut());
+        for (i, ((item, item_state), item_render_tree)) in items.enumerate() {
             let view = (self.build_view)(item);
-            let item_state = &mut state[i];
-            let item_render_tree = &mut render_tree[i];
             focus.tree = DefaultFocus::default_first();
             focus.index = i;
             let child_result = view.handle_event(
@@ -545,10 +566,14 @@ where
         captures: &mut Captures,
         state: &mut Self::State,
     ) -> TouchResult<Self::FocusTree> {
-        for (i, item) in self.items.iter().enumerate() {
+        // wakey patch: only the items that have a state and a render node.
+        let items = self
+            .items
+            .iter()
+            .zip(state.iter_mut())
+            .zip(render_tree.iter_mut());
+        for (i, ((item, item_state), item_render_tree)) in items.enumerate() {
             let view = (self.build_view)(item);
-            let item_state = &mut state[i];
-            let item_render_tree = &mut render_tree[i];
             match view.handle_touch(touch, context, item_render_tree, captures, item_state) {
                 TouchResult::Focused(f) => {
                     return TouchResult::Focused(Focus { index: i, tree: f });
