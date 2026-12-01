@@ -147,11 +147,16 @@ impl Transitions {
         let front = Picture::frame_buffer(display.front_buffer());
         slide.jobs.push_back(whole(front, slide.old));
 
-        // 2. The new page, while the slide runs (only the PPA writes "new").
+        // 2. The new page, while the slide runs (only the PPA writes "new"),
+        // all of it: "new" still holds an earlier slide's page, and only
+        // what lies outside the rendered region's bounding box is copied from
+        // the screen below. The page's damage alone (what differs from the
+        // old page) left the gaps between its rectangles as an earlier page
+        // had them (half a Save button, a card's ghost).
         screen.request_redraw();
         let target = Target::frame_buffer(slide.new);
         let region = screen
-            .render(rot, target, false, &mut || slide.poll(display))
+            .render(rot, target, true, &mut || slide.poll(display))
             .and_then(|r| r.bounds)
             .map(|(x, y, w, h)| (x.max(0) as usize, y.max(0) as usize, w as usize, h as usize));
         let rendered = started.elapsed();
