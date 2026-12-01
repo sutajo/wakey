@@ -1,7 +1,6 @@
-//! A picture behind the UI: the clock face's photo. Each line Slint
-//! renders starts as the picture's line ([`fill`], from the line
-//! providers), and Slint draws over it; a window whose background is
-//! transparent leaves the line as it is (a patch in the vendored renderer).
+//! A picture behind the UI: the clock face's photo. Each line the page
+//! renders starts as the picture's line ([`fill`], from `super::buoyant`),
+//! and the page draws over it (the clock page's sky fades out over it).
 //!
 //! The pictures need memory the app does not have to spare (1.8 MB each,
 //! two for a crossfade; ~1.9 MB of PSRAM is free). They borrow the list

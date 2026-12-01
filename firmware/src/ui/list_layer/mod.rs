@@ -1,21 +1,21 @@
-//! A vertically scrolling list composed by DMA while it moves; Slint draws
-//! it while it is still.
+//! A vertically scrolling list composed by DMA while it moves; the page
+//! draws it while it is still.
 //!
-//! **Rows.** A Slint component in an offscreen window renders one row at a
-//! time; the PPA rotates it into a slot of a ring buffer ("layer") in PSRAM,
+//! **Rows.** An offscreen view ([`Offscreen`]: a buoyant scene of one row)
+//! renders one row at a time; the PPA rotates it into a slot of a ring buffer ("layer") in PSRAM,
 //! stored in the panel's orientation. A row is rendered again when its
 //! [`ListSource::stamp`] changes. Rows are rendered ahead in idle time, so
 //! a scroll can start at once.
 //!
 //! **Scrolling.** While the list moves, every frame the 2D-DMA copies the
 //! visible part of the ring into the frame buffer (~11 ms for 1200×588 px),
-//! and Slint only renders the rest of the screen. Physics (drag, fling,
+//! and the page only renders the rest of the screen. Physics (drag, fling,
 //! rubber band, spring back) are [`wakey_core::scroll::Scroller`]; past
 //! either end a blank picture in the background colour is copied.
 //!
 //! **Still.** When the list stops, the layer hands the position to the page
-//! ([`ListSource::scroll_ended`]) and Slint draws the list there, with
-//! the same component, so the pixels are the same. Slint then owns the
+//! ([`ListSource::scroll_ended`]) and the page draws the list there, with
+//! the same row view, so the pixels are the same. The page then owns the
 //! touches: taps and switches.
 //!
 //! **Swiping.** A touch that moves sideways on a still row is the layer's
@@ -32,13 +32,13 @@
 //! list all the time and the page leaves its area blank; a visible row
 //! that changed is drawn again at once, and a tap (a touch that did not
 //! move past the slop) goes to [`ListSource::tapped`]. Only the row being
-//! rendered has to exist as Slint items, not the whole visible list (the
+//! rendered has to exist with its pictures, not the whole visible list (the
 //! photo grid: its thumbnails would not fit in memory all at once).
 //!
 //! **Touch.** The layer sees every touch event first:
-//! - On the still list, events go to Slint until the finger has moved more
-//!   than [`Layout::slop`]. Mostly vertical: the layer takes the touch
-//!   ([`Route::TakeOver`], Slint gets a cancel) and scrolls with it, unless
+//! - On the still list, events go to the page until the finger has moved
+//!   more than [`Layout::slop`]. Mostly vertical: the layer takes the touch
+//!   ([`Route::TakeOver`], the page gets a cancel) and scrolls with it, unless
 //!   the list fits the view (then nothing scrolls). Mostly sideways on a
 //!   row: the layer takes it and swipes that row.
 //! - On the moving list a touch stops it and stays the layer's: lifting
@@ -84,7 +84,7 @@ use wakey_core::scroll::Scroller;
 /// Background rendering stops once the frame has used this much time.
 const FRAME_BUDGET: Duration = Duration::from_millis(9);
 /// Frames the layer keeps composing after the list stopped, so both frame
-/// buffers show the final position before Slint takes over.
+/// buffers show the final position before the page takes over.
 const SETTLE_FRAMES: u8 = 2;
 
 /// The list's content and the page around it.
@@ -161,7 +161,7 @@ pub struct Layout {
     /// as the page draws it (its corners on the page background).
     pub row_radius: usize,
     /// The list sits in a card with rounded corners: radius and the colour
-    /// outside them (RGB565). Slint clips rectangles only, so the page
+    /// outside them (RGB565). Clips are rectangles, so the page
     /// draws caps over the corners ([`corner_alpha`]); the layer blends the
     /// same caps into what it copied.
     pub corners: Option<(usize, u16)>,
@@ -193,11 +193,11 @@ impl Buffers {
 enum Touch {
     /// No finger, or one that went down outside the list.
     None,
-    /// Down on the still list at (x, y); Slint has it so far.
+    /// Down on the still list at (x, y); the page has it so far.
     Pending(f32, f32),
-    /// Left to Slint to its end: a sideways drag where nothing swipes, a
+    /// Left to the page to its end: a sideways drag where nothing swipes, a
     /// vertical one on a list that fits the view.
-    Slint,
+    Page,
     /// The layer scrolls with it.
     Scroll,
     /// The layer swipes a row with it.
@@ -505,7 +505,7 @@ impl<S: ListSource> ListLayer<S> {
     }
 
     /// Refills the blank picture with the background as currently dimmed
-    /// (the pixel dimming never touches it: it is not drawn by Slint).
+    /// (the pixel dimming never touches it: it is not drawn by the page).
     fn refresh_blank(&mut self) {
         if dim::changed_since(&mut self.blank_epoch) {
             let colour = dim::scale(self.background);
@@ -632,14 +632,14 @@ impl<S: ListSource> ListLayer<S> {
                     continue;
                 }
                 // SAFETY: `fb` is this frame's back buffer, its copies have
-                // arrived and Slint has rendered (`finish`); the tile is in
+                // arrived and the page has rendered (`finish`); the tile is in
                 // the list's area.
                 unsafe { mask.apply(self.fb.buf, tx, ty, clip.clone()) };
             }
         }
     }
 
-    /// Starts the first of `copies` now, to run while Slint renders the
+    /// Starts the first of `copies` now, to run while the page renders the
     /// rest of the screen; the others follow in `finish`.
     fn start_copies(&mut self, copies: impl IntoIterator<Item = Blit>) {
         let mut copies = copies.into_iter();
@@ -756,7 +756,7 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
                 if dy > slop && dy >= dx {
                     if self.content_h() <= self.layout.height {
                         // Nothing to scroll: the page ignores the drag.
-                        self.touch = Touch::Slint;
+                        self.touch = Touch::Page;
                         Route::Screen
                     } else {
                         self.start_scroll(y, at);
@@ -777,7 +777,7 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
                             Route::TakeOver
                         }
                         None => {
-                            self.touch = Touch::Slint;
+                            self.touch = Touch::Page;
                             Route::Screen
                         }
                     }
@@ -877,7 +877,7 @@ impl<S: ListSource> FrameHook for ListLayer<S> {
             && let Some(caps) = &self.caps
         {
             // SAFETY: `fb` is this frame's back buffer (`draw` set it), the
-            // copies into it have arrived, and Slint has rendered: nothing
+            // copies into it have arrived, and the page has rendered: nothing
             // writes it until the next frame.
             unsafe { caps.apply(self.fb.buf) };
         }

@@ -546,7 +546,7 @@ impl Display {
     ///
     /// It holds the frame before the one currently shown (double buffering),
     /// so partial renderers must repaint the union of the last two dirty
-    /// regions (Slint: `RepaintBufferType::SwappedBuffers`).
+    /// regions (`wakey_ui::scene`).
     pub async fn back_buffer(&mut self) -> &mut [u16] {
         if let Some(requested_at) = self.pending_flip {
             // The flip is done once one full frame ended after the request.

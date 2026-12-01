@@ -171,9 +171,9 @@ Next to `config.json` the clock keeps a folder `tidal/` (the playlist and downlo
 
 ## How it works
 
-Rust on ESP-IDF 5.5 (std) with the Embassy executor on the ESP32-P4. The UI is [Slint](https://slint.dev) with a custom platform that renders line by line through the P4's pixel-processing accelerator and composes scrolling lists with its 2D-DMA engine. The ESP32-C6 is the Wi-Fi radio through Espressif's esp_hosted, and switches to an AirDrop receiver (based on [ESP32Drop](https://github.com/s-iwaki-d/ESP32Drop)) on request. Everything that does not need the hardware (alarm state machine, configuration, audio decoding, the TIDAL protocol, scroll physics, the sky) is in [`wakey-core`](wakey-core/src/lib.rs) and tested on a PC.
+Rust on ESP-IDF 5.5 (std) with the Embassy executor on the ESP32-P4. The UI is laid out by [buoyant](https://github.com/riley-williams/buoyant) (layout, state, animation, touch) and drawn by Wakey's own renderer (`wakey-ui`) line by line through the P4's pixel-processing accelerator; scrolling lists are composed with its 2D-DMA engine. The ESP32-C6 is the Wi-Fi radio through Espressif's esp_hosted, and switches to an AirDrop receiver (based on [ESP32Drop](https://github.com/s-iwaki-d/ESP32Drop)) on request. Everything that does not need the hardware (alarm state machine, configuration, audio decoding, the TIDAL protocol, scroll physics, the sky) is in [`wakey-core`](wakey-core/src/lib.rs) and tested on a PC.
 
-**A guided tour through the code:** the [Wakey walkthrough](https://wackazong.com/wakey/) reads the firmware with you in 21 chapters, from the board and the threads to a single touch travelling to the screen, for readers who know Rust but not embedded, Embassy or Slint.
+**A guided tour through the code:** the [Wakey walkthrough](https://wackazong.com/wakey/) reads the firmware with you in 21 chapters, from the board and the threads to a single touch travelling to the screen, for readers who know Rust but not embedded, Embassy or Slint (it describes the UI as it was on Slint; its buoyant chapters are still to come).
 
 | Path | Content |
 | --- | --- |
@@ -206,8 +206,8 @@ More in [docs/roadmap.md](docs/roadmap.md).
 
 Wakey's own code is licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option. Contributions are accepted under the same terms (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
-The firmware links [Slint](https://slint.dev), which is available under GPL-3.0, a royalty-free license that excludes embedded systems, or a commercial license. A firmware binary built from this repository therefore uses Slint under GPL-3.0, which makes the binary as a whole subject to the GPL-3.0; the source code in this repository keeps its permissive license. `wakey-core` does not depend on Slint.
+The firmware's UI framework is [buoyant](https://github.com/riley-williams/buoyant) (MIT OR Apache-2.0); it no longer links Slint. `tools/ui-preview`, a development tool that is not part of the firmware, still links [Slint](https://slint.dev) under GPL-3.0 to compare the pages with how they looked on Slint.
 
-Third-party parts: the Inter font ([OFL-1.1](firmware/ui/fonts/OFL.txt)); vendored and patched crates in [`firmware/vendor`](firmware/vendor/README.md) under their own licenses; the prebuilt ESP32-C6 images and their components in [firmware/c6/THIRD_PARTY_NOTICES.md](firmware/c6/THIRD_PARTY_NOTICES.md).
+Third-party parts: the Inter font ([OFL-1.1](wakey-ui/fonts/OFL.txt)); vendored and patched crates in [`firmware/vendor`](firmware/vendor/README.md) under their own licenses; the prebuilt ESP32-C6 images and their components in [firmware/c6/THIRD_PARTY_NOTICES.md](firmware/c6/THIRD_PARTY_NOTICES.md).
 
 AirDrop and TIDAL are trademarks of their respective owners. This project is not affiliated with Apple or TIDAL.

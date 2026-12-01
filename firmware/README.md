@@ -7,7 +7,7 @@ Rust (std) on ESP-IDF 5.5.5 with the Embassy executor, for the M5Stack Tab5. Des
 | Binary | What it is |
 | --- | --- |
 | `wakey` | The alarm clock: clock page (RTC time in the configured time zone, date, sky, next alarm, symbols for a missing speaker or network), alarm list, alarm, sound and name pages (tap the alarm line), the alarms ringing on the USB or the built-in speaker (snooze, stop), wheel clicks, TIDAL playlist and downloads, AirDrop, Wi-Fi + NTP, backlight from the camera, display sleep, touch |
-| `ui_bench` | Slint and list-layer bench: clock digits, an animation and a 300-row list to drag and fling; frame statistics on screen and in the log (target 66 fps) |
+| `ui_bench` | Page and list-layer bench: a clock, an animation and a 300-row list to drag and fling; frame statistics on screen and in the log (target: the panel's rate) |
 
 ## Build and flash
 
@@ -55,10 +55,11 @@ src/
 │  ├─ texts.rs         the language's texts: the pages' labels, what the services report
 │  └─ bench.rs         scripted gestures for measuring (feature ui-bench)
 ├─ ui/
-│  ├─ screen.rs        what the loop, slides and lists need of the UI framework (Screen, Offscreen)
-│  ├─ platform.rs      Slint platform, windows, rendering through the PPA; the Slint Screen
+│  ├─ screen.rs        what the loop, slides and lists need of what they show (Screen, Offscreen)
+│  ├─ buoyant.rs       a page on buoyant (wakey-ui) as the Screen; a view drawn offscreen (rows)
+│  ├─ timer.rs         the app's timers, run between frames
 │  ├─ render_loop.rs   frame loop, FrameHook, touch routing
-│  ├─ list_layer/      list scrolled by 2D-DMA from a row ring, Slint when still:
+│  ├─ list_layer/      list scrolled by 2D-DMA from a row ring, the page when still:
 │  │                   mod.rs (ring, scrolling, touch), swipe.rs, corners.rs, shared.rs, timing.rs
 │  ├─ input.rs         touch thread → landscape pointer events
 │  ├─ transition.rs    page slides by 2D-DMA
@@ -105,8 +106,7 @@ src/
 ├─ psram.rs            cache-line aligned PSRAM buffers for DMA
 ├─ taskstats.rs        CPU time per task (feature task-stats)
 └─ bin/                wakey, ui_bench, buoyant_spike (the buoyant migration's step 0)
-ui/                    wakey.slint (window) + wakey/ (pages, theme, wheel, lang), fonts (Inter, OFL)
-vendor/                patched Slint, esp-idf-svc, zune-jpeg and ESP-IDF's esp_lcd (see vendor/README.md)
+vendor/                patched buoyant, esp-idf-svc, zune-jpeg and ESP-IDF's esp_lcd (see vendor/README.md)
 c6/                    the C6's images and their sources (see c6/README.md)
 scripts/               flash.sh (cargo runner)
 sdkconfig.defaults     ESP-IDF configuration (commented)
@@ -129,11 +129,11 @@ Flash a build without the feature afterwards.
 
 ## How to …
 
-**Add a page.** A component in `ui/wakey/` with a global for its data and callbacks, using the controls in `theme.slint`; a variant of the `Page` enum and an `if root.page == Page.…` in `ui/wakey.slint` (export the global there); a view model in `app/` that fills the global and handles its callbacks (`Ctx::with` for callbacks that need the window and the shared state), set up in `app/mod.rs`, and the page's depth for the slide direction (`depth` in `app/mod.rs`). Add a scene to `tools/ui-preview` and look at the PNG before flashing. Set only properties that changed, use fixed-width `Text` items for values that change on their own, and keep an edit's repaint small (see the Slint entries in `docs/pitfalls.md`). Reuse the font sizes in use (listed in `ui/wakey.slint`); characters that only come from Rust strings need a literal in a `.slint` file. Check the image size: `cargo run` prints `App/part. size`.
+**Add a page.** A module in `../wakey-ui/src/pages/` with the page's state (what it shows, set by the app, and the actions its controls push), its view (absolute positions, `label` for text, the controls in `widgets.rs`/`controls.rs`), using the theme's colours and the pre-rendered font sizes (30, 40, 64, 72 px; `wakey-ui/build.rs`); a variant of `app::Page`, a field of `UiState` and an arm in `pages::view` (boxed, as the others: the render loop's stack is small); a view model in `app/` that `pages::post`s the page's state and takes its actions (`on_action`, dispatched by `AppScreen`), and the page's depth for the slide direction (`depth` in `app/mod.rs`). Add a scene to `tools/ui-preview` and look at the PNG before flashing. Keep a change's repaint small: the damage between two frames is what is drawn, so state that changes on its own should change only its own views (see `docs/pitfalls.md`). Check the image size: `cargo run` prints `App/part. size`.
 
-**Add a text or a language.** A text is a key in every file of `../wakey-core/lang/` and a field of `wakey_core::lang::Texts`: under `labels` (and in `ui/wakey/lang.slint` and the `slint_labels!` list) if a page shows it as it is, else a template that a view model fills with `lang::fill`. A language is a new file with the same keys, a `Language` variant and a line in the README; its characters outside ASCII must be in the glyph list in `ui/wakey.slint`. `cargo test` in `wakey-core` checks all of that; `tools/ui-preview --language=<code>` shows the pages.
+**Add a text or a language.** A text is a key in every file of `../wakey-core/lang/` and a field of `wakey_core::lang::Texts`: under `labels` if a page shows it as it is (the view model passes it in the page's labels), else a template that a view model fills with `lang::fill`. A language is a new file with the same keys, a `Language` variant and a line in the README; `wakey-ui`'s font build takes its characters from the files. `cargo test` in `wakey-core` checks the keys and placeholders, in `wakey-ui` the fonts (`tests/fonts.rs`); `tools/ui-preview --language=<code>` shows the pages.
 
-**Look at the pages without the device.** `cd tools/ui-preview && cargo run --release -- [--by-line] [--language=de] [--photo=x.jpg] [dir] [scene …]` renders every scene (sample data, some with simulated drags), or the named ones (a trailing `*` matches a prefix), to `dir` (default `target/ui-preview`) as PNGs and prints the render time per scene. Same `.slint` files, same Slint and renderer; `--by-line` renders line by line as the firmware does. It also checks that the alarm list's rows look exactly like the list layer's rendering of them (panics otherwise). Timing on the device is a different matter (~50 times slower).
+**Look at the pages without the device.** `cd tools/ui-preview && cargo run --release -- [--by-line] [--language=de] [--photo=x.jpg] [dir] [scene …]` renders every scene (sample data, some with simulated drags), or the named ones (a trailing `*` matches a prefix), to `dir` (default `target/ui-preview`) as PNGs and prints the render time per scene. Each scene is drawn twice: by Slint from the `.slint` files the firmware had (`tools/ui-preview/ui/`, the reference), and by the buoyant page (`wakey-ui`), with the pixels that differ counted and marked (`<scene>.diff.png`); `--by-line` renders Slint line by line as the firmware did. It also checks that the alarm list's rows look exactly like the list layer's rendering of them (panics otherwise). Timing on the device is a different matter (~50 times slower).
 
 **Watch the sky through a day.** `cargo run --release --bin wakey --features sky-demo`: the clock's sky (`wakey_core::sky`) runs through today in one minute, stepping every 200 ms; the bottom line shows that time of day and the sun's elevation instead of the next alarm.
 
@@ -153,4 +153,4 @@ Flash a build without the feature afterwards.
 
 ## Licensing
 
-Wakey's own code is MIT OR Apache-2.0. The firmware links Slint under GPL-3.0, so a distributed firmware binary is GPL-3.0 as a whole; the Inter font is OFL-1.1 ([`ui/fonts/OFL.txt`](ui/fonts/OFL.txt)), the C6 images' components are listed in [`c6/THIRD_PARTY_NOTICES.md`](c6/THIRD_PARTY_NOTICES.md). Details: [License](../README.md#license).
+Wakey's own code is MIT OR Apache-2.0; the UI framework, buoyant, is MIT OR Apache-2.0 (the firmware no longer links Slint); the Inter font is OFL-1.1 ([`../wakey-ui/fonts/OFL.txt`](../wakey-ui/fonts/OFL.txt)), the C6 images' components are listed in [`c6/THIRD_PARTY_NOTICES.md`](c6/THIRD_PARTY_NOTICES.md). Details: [License](../README.md#license).

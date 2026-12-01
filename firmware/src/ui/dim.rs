@@ -1,7 +1,7 @@
 //! Dimming by pixels: in a dark room the backlight is at its lowest usable
 //! level ([`crate::ambient`]), which is still too bright for the night, so
-//! every pixel Slint draws is scaled down on its way to the PPA
-//! ([`super::platform`]). Everything on screen comes through there: the
+//! every pixel the page draws is scaled down on its way to the PPA
+//! (`super::buoyant`). Everything on screen comes through there: the
 //! pages, the list layer's rows and swipe pictures, and the slides (copies
 //! of drawn frames).
 //!
@@ -56,7 +56,7 @@ pub fn changed_since(seen: &mut u32) -> bool {
 }
 
 /// One colour scaled by the factor, rounded to the nearest level (for
-/// areas filled without Slint, e.g. the list layer's background).
+/// areas filled without the page, e.g. the list layer's background).
 pub fn scale(px: u16) -> u16 {
     let Some(f) = factor_32() else {
         return px;

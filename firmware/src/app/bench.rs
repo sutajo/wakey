@@ -11,9 +11,7 @@
 //! gestures go through the touch queue like real ones. Each step is logged
 //! as `bench: <step>`; the frames after it belong to that step.
 //!
-//! The positions follow the layouts in `ui/wakey/clock_page.slint`,
-//! `ui/wakey/settings_page.slint`, `ui/wakey/alarm_list.slint` and
-//! `ui/wakey/alarm_page.slint`. The list needs at least two alarms, and
+//! The positions follow the pages' layouts in `wakey-ui/src/pages/`. The list needs at least two alarms, and
 //! more than fit the screen (four) for the scroll steps: a list that fits
 //! does not scroll (the tap meant to stop a fling then opens an alarm, and
 //! the steps after it land on other pages).

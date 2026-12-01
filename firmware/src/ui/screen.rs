@@ -1,7 +1,6 @@
-//! The UI framework behind one interface: what the render loop, the page
-//! slides and the list layer need of it, so they do not depend on which one
-//! draws. Slint implements it ([`super::platform`]); buoyant (`wakey-ui`)
-//! is to replace it page by page (`feat/buoyant-ui`).
+//! What the render loop, the page slides and the list layer need of what
+//! they show: a [`Screen`] (the pages on buoyant, `super::buoyant`) and the
+//! list rows drawn offscreen ([`Offscreen`]).
 
 use super::input::TouchEvent;
 use crate::display::ppa::{PpaRotator, Target};

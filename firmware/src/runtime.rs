@@ -133,7 +133,8 @@ impl Thread {
 
 static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 
-/// Stack of the executor task (Slint rendering runs on it).
+/// Stack of the executor task (the pages render on it: a larger one does not
+/// fit in internal RAM next to the PPA's strips).
 const EXECUTOR_STACK: usize = 64 * 1024;
 
 /// Common start-up for every application binary: ESP-IDF runtime patches,

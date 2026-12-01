@@ -1,0 +1,23 @@
+# Vendored crates (ui-preview)
+
+Slint 1.18 as the firmware had it before its pages moved to buoyant: the preview still draws Slint's pages (`ui/`, the `.slint` files the firmware used) and compares the buoyant pages with them pixel for pixel. Used through `[patch.crates-io]` in `../Cargo.toml`; every change is marked "wakey patch" in the source. Both go with the preview's Slint mode, when the pages need no Slint reference any more.
+
+## i-slint-renderer-software 1.18.1
+
+Slint's software renderer with five additions, all marked "wakey patch".
+
+`draw_texture_line` in `draw_functions.rs` has a fast path for glyphs, meaning alpha maps drawn 1:1 with no rotation and an integer offset. It skips transparent pixels, writes opaque ones directly and blends only the edges. The generic path computes several divisions per glyph and line, plus a division and premultiply per pixel. On the Tab5 the patch cut text rendering in the list bench from about 14 ms to 9 ms per frame.
+
+`Scene::is_opaque_on_line` in `scene.rs` treats a rounded rectangle with an opaque fill and border as covering its lines outside the top and bottom corners, so the line renderer skips what lies behind it there (the page background behind cards and list rows, a list row's red underlay). Upstream counts only plain rectangles and RGB images as opaque. Output is pixel for pixel the same (checked with `tools/ui-preview`). Measured on the Tab5: scrolling the alarm list 55 → 42 ms per frame, a touched row 24 → 19 ms.
+
+`PrepareScene::process_filled_path` and `process_stroked_path` in `lib.rs` draw paths in line-by-line mode, where upstream draws nothing (every `Path`, so every icon, would be invisible on the device). The path is rasterized with zeno (`path::mask`, shared with the full-buffer renderer) into an alpha map once per frame and added to the scene through `process_target_texture`, like a glyph. Icons are small (32–40 px), so this costs little.
+
+`draw_linear_gradient` in `draw_functions.rs` dithers vertical gradients (4×4 Bayer, through `TargetPixel::from_rgb_dithered`, which only `Rgb565Pixel` implements). Upstream fills each line with one colour, which on a 16-bit target shows the clock's sky as visible bands. The pattern repeats every 4 pixels, so it is computed once per line and copied: a full clock repaint takes ~66 ms on the Tab5 (~50 ms with a plain background).
+
+`render_window_frame_by_line` in `lib.rs` leaves each line as the `LineBufferProvider` hands it over when the window's background is fully transparent, where upstream fills it with black first. The firmware puts the clock face's photo there (`ui::backdrop`) and Slint draws over it: a picture behind the UI without a second full-screen buffer, which would not fit. An opaque background behaves as before.
+
+Licence unchanged (GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0, see `LICENSES/`). Upstream: Slint 1.19 brings its own dithering (slint-ui/slint#13696) and a glyph fast path (#13873), so those two hunks go with 1.19 (re-measure the glyph path first); rounded rectangles as cover is slint-ui/slint#14956, paths in line-by-line mode is #14955 (a PR follows). The transparent background is wakey's own need (a line-buffer-provider "background" API would be the upstream form); keep it when the rest goes. Drop the vendored copy when a Slint release covers all five.
+
+## i-slint-core 1.18.1
+
+Three changes. `DirtyRegion::MAX_COUNT` in `partial_renderer.rs` is raised from 3 to 16 (marked "wakey patch"). Slint tracks at most this many dirty rectangles and merges the rest by bounding boxes. With a scrolling list (one rectangle per row), the clock tick and an animation, 3 slots merge the left and right halves into full-screen repaints: two 50 ms frames (both buffers) every second, a visible stutter. The renderer's `PhysicalRegion` follows the constant (its `== 3` assertion, only needed for the C++ API, is removed in the vendored renderer). `DirtyRegion::add_box` merges a rectangle that shares lines with two or more others into one band (marked "wakey patch"): the renderer hands out one line range per rectangle, the firmware's PPA path keeps three strips open, and without the merge a row of side-by-side changes (keyboard keys) costs ~350 ms instead of ~40 ms; stacked rows stay separate. Upstream: the count is slint-ui/slint#14954; the band merge will not go upstream, but Slint 1.19's `SoftwareRenderer::set_dirty_region_alignment` (#12656) with the panel width as horizontal alignment may replace it (compare the keyboard row and the clock tick). And `lib.rs` allows `unused_imports`/`dead_code`: as a path dependency the crate does not get Cargo's lint capping, and its `libm` build warns.

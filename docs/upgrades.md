@@ -27,12 +27,19 @@ What can go, or must be re-checked, when a dependency is updated: workarounds an
 - **The HTTP client hunks** (`firmware/vendor/esp-idf-svc`): deleting the previous request's headers (esp-rs/esp-idf#632), `Configuration::save_client_session` and `EspHttpConnection::close` (esp-rs/esp-idf#633). esp-idf-svc now lives in the esp-rs/esp-idf monorepo. Drop the vendored copy and the `[patch.crates-io]` entry once a release has both; upstream's `close()` returns `Result`, so `http::close_all` then needs `let _ =` or a log.
 - **The embassy time driver hunk** (`src/timer.rs`, the 24 h freeze): reported as esp-rs/esp-idf#616, fixed upstream by esp-rs/esp-idf#618 on `master` after 0.53.0. A release containing it lets the hunk go; check its `CHANGELOG.md` for #616.
 
-## Slint (1.18.1, vendored renderer and core)
+## buoyant (main at 9045151, vendored)
 
-- **With 1.19:** the gradient dithering hunk (upstream slint-ui/slint#13696) and the glyph fast path (upstream #13873; re-measure the list bench first) of the vendored renderer can go. Try `SoftwareRenderer::set_dirty_region_alignment` (#12656) with the panel width as horizontal alignment instead of the vendored `DirtyRegion::add_box` band merge: compare the keyboard row (the `ui: slow frame` log lines) and the clock tick (the stats line).
-- **Later releases:** the rounded-rectangle cover (`Scene::is_opaque_on_line`, slint-ui/slint#14956), paths in line-by-line mode (slint-ui/slint#14955) and the dirty-rectangle count of 16 (slint-ui/slint#14954) are upstream as a PR or an issue. Drop each hunk when a release has an equivalent; drop the vendored crates when all are covered.
-- **Hidden literal `Text` items for font sizes** (`ui/wakey/clock_page.slint`, the 280 px digits): a `font-size` set through a component property embeds no glyphs (slint-ui/slint#14957). If upstream follows constant bindings, the hidden `Text` can go.
-- **One window component per program:** a second exported `Window` embeds every font again (slint-ui/slint#14958). Once fixed, the list layers' offscreen rows could be components of their own instead of pages of `AppWindow`; no need to change it.
+- **Updating:** copy a newer `src/` from upstream into `firmware/vendor/buoyant` and apply the "wakey patch" changes again ([vendor/README.md](../firmware/vendor/README.md)). The API changes with every minor release (0.8 is an alpha): expect `wakey-ui`'s views to need edits. Then compare the pages (`tools/ui-preview --by-line`: the still scenes at 0 pixels, the known differences as listed in its output), run `cargo test` in `wakey-ui`, and run the `ui-bench` build on the device.
+- **The stack:** buoyant builds layouts and render trees by value on the render loop's stack (64 KiB; internal RAM has no room for more). Watch the stats line's `stack left` (35 KiB at the last check) and `wakey-ui/tests/sizes.rs` (each page's tree sizes); box what grows (`wakey_ui::boxed`).
+- **Hunks that can go:** when a release has an open `FontRender`, a custom operation on the `RenderTarget` and buttons that act on press, those hunks go. The clipped content shape is worth offering upstream. The centring hunks stay while the pages are compared with Slint.
+
+## wakey-ui's build dependencies
+
+- **swash 0.2.10, skrifa 0.44, lyon_extra 1.1.0, lyon_path 1.0.19, zeno 0.3.3** are pinned to the versions Slint 1.18 used, so the pre-rendered glyphs and icons come out as Slint drew them. Another version may move pixels: compare the pages in `tools/ui-preview` before keeping it.
+
+## Slint (1.18.1, ui-preview only)
+
+- `tools/ui-preview` keeps Slint 1.18, vendored with the renderer and core patches the firmware had, as the reference the pages are compared with ([its vendor README](../tools/ui-preview/vendor/README.md)). No updates: it goes with the preview's Slint mode.
 
 ## espflash (4.7.0)
 

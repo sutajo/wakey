@@ -38,5 +38,5 @@ A code review (commit `0fdbf78`) found the problems below; they are fixed in the
 
 - **Light sleep with double-tap wake:** the ST7123's Smart Wake Up reports a double tap from light sleep; with the display link rebuilt after waking this would save an estimated 0.1–0.2 W more than display sleep, at the cost of a single tap no longer waking the clock.
 - **Other panel variants:** the GT911 touch controller for the ILI9881C variant, and a test on an ST7121 unit.
-- **Upstreaming:** the vendored Slint, esp-idf-svc and esp_lcd changes ([vendor/README.md](../firmware/vendor/README.md)), so the copies can go.
+- **Upstreaming:** the vendored buoyant, esp-idf-svc and esp_lcd changes ([vendor/README.md](../firmware/vendor/README.md)), so the copies can go.
 - **Development tools:** a `devtools` feature for working on the clock from a computer over the USB-C cable: screenshots on demand (QOI-compressed), touches injected through the same queue as the touch thread's, state as JSON, a fake clock for alarm tests, stay-awake; plus a host-side CLI.

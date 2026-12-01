@@ -304,7 +304,7 @@ fn toggle(ctx: &Ctx, i: usize) {
     refresh(ctx);
 }
 
-/// Free PSRAM left after a thumbnail is made (for Slint's own rendering).
+/// Free PSRAM left after a thumbnail is made (for the rendering's own needs).
 const THUMB_MARGIN: usize = 128 * 1024;
 
 /// A photo's thumbnail upright as a `w` × `h` picture (the tile's size, or

@@ -1,7 +1,7 @@
 //! Hardware rotation with the PPA (Pixel Processing Accelerator).
 //!
-//! Slint renders unrotated landscape lines into small strips in internal
-//! RAM. Each finished strip goes to the PPA's scale-rotate-mirror engine,
+//! The page is drawn in unrotated landscape lines into small strips in
+//! internal RAM. Each finished strip goes to the PPA's scale-rotate-mirror engine,
 //! which rotates it by 90° and writes it into the portrait target picture
 //! by DMA, while the CPU renders the next strip.
 //!
@@ -36,8 +36,8 @@ pub const STRIP_LINES: usize = 16;
 /// Strip buffers. Some are open (being filled), the rest are with the PPA
 /// or free.
 const NUM_BUFS: usize = 4;
-/// At most this many strips are filled at the same time. Slint hands out
-/// several ranges per line when the dirty region has rectangles side by side.
+/// At most this many strips are filled at the same time. A page draws
+/// several ranges per line when the damage has rectangles side by side.
 const MAX_OPEN: usize = 3;
 
 /// Widest block per PPA transaction: a 1280-wide, 5-line block hangs the
