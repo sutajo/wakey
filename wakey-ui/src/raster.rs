@@ -557,8 +557,11 @@ fn gradient_span(
             let c = interpolate_color(p.clamp(0, 255) as u32, Pm::of(c1), Pm::of(c2));
             let span = &mut px[(lo - x0) as usize..(hi - x0) as usize];
             if c.a == u8::MAX {
-                for (k, p) in span.iter_mut().enumerate() {
-                    *p = dithered(c, lo + k as i32, y);
+                // The pattern repeats every 4 pixels: worked out once, then
+                // copied (as Slint's patch does).
+                let pattern: [u16; 4] = core::array::from_fn(|i| dithered(c, lo + i as i32, y));
+                for chunk in span.chunks_mut(4) {
+                    chunk.copy_from_slice(&pattern[..chunk.len()]);
                 }
             } else {
                 blend_slice(span, c);
