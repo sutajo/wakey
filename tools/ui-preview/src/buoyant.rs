@@ -38,7 +38,10 @@ where
             let px = &mut line[a as usize..b as usize];
             px.fill(0);
             raster::render_span(scene.list(), y as i32, a, px);
-            for (d, s) in buf[y * W + a as usize..y * W + b as usize].iter_mut().zip(px.iter()) {
+            for (d, s) in buf[y * W + a as usize..y * W + b as usize]
+                .iter_mut()
+                .zip(px.iter())
+            {
                 d.0 = *s;
             }
         }
