@@ -14,7 +14,8 @@ use buoyant::render_target::Surface;
 #[derive(Debug)]
 pub struct GlyphInfo {
     pub ch: char,
-    pub advance: u32,
+    /// The advance in 1/64 px (Slint's `x_advance`).
+    pub advance64: i32,
     pub left: i32,
     pub top: i32,
     pub width: u32,
@@ -22,6 +23,13 @@ pub struct GlyphInfo {
     /// Start of the map in [`PrerenderedFont::coverage`] (`width × height`
     /// bytes, row by row).
     pub offset: u32,
+}
+
+impl GlyphInfo {
+    /// The advance in whole pixels: `(x_advance + 32) / 64`, Slint's.
+    pub fn advance(&self) -> u32 {
+        ((self.advance64 + 32) / 64) as u32
+    }
 }
 
 /// A font at one pixel size.
@@ -57,9 +65,11 @@ impl PrerenderedFont {
         text.chars().map(|c| self.advance_of(c)).sum()
     }
 
-    /// `ch`'s advance (0 if the font has no glyph for it).
+    /// `ch`'s advance in whole pixels, as Slint's `PixelFont` rounds it;
+    /// a character the font does not have advances by the pixel size (as
+    /// in Slint; it draws nothing).
     pub fn advance_of(&self, ch: char) -> u32 {
-        self.glyph(ch).map_or(0, |g| g.advance)
+        self.glyph(ch).map_or(u32::from(self.px), GlyphInfo::advance)
     }
 }
 
@@ -85,7 +95,7 @@ impl FontMetrics for PrerenderedFont {
     }
 
     fn advance(&self, character: char) -> u32 {
-        self.glyph(character).map_or(0, |g| g.advance)
+        self.advance_of(character)
     }
 }
 

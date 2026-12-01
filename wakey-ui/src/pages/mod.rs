@@ -1,0 +1,5 @@
+//! The pages, as `firmware/ui/wakey.slint` and `firmware/ui/wakey/*.slint`
+//! had them, moving over one at a time: each a state (what the page
+//! shows, set by the app) and a view.
+
+pub mod config_error;

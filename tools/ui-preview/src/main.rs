@@ -23,6 +23,8 @@
 //! Links Slint, which is GPL-3.0, Slint Royalty-free or commercially
 //! licensed; this tool is for development only and not distributed.
 
+mod buoyant;
+
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel};
 use slint::platform::{PointerEventButton, WindowAdapter, WindowEvent};
 use slint::{
@@ -806,6 +808,7 @@ fn main() {
     settings_scenes(&p);
     photo_grid_scenes(&p);
     umlaut_scenes(&p);
+    config_error_scenes(&p);
 }
 
 /// A text as the clock takes it: one model entry per character.
@@ -1272,4 +1275,26 @@ fn umlaut_scenes(p: &Preview) {
     clock.set_date("40px: ÜÄÖ üäö".into());
     ui.set_page(Page::Clock);
     p.shot("0-clock-umlauts");
+}
+
+/// `config.json` cannot be read: Slint's page and buoyant's.
+fn config_error_scenes(p: &Preview) {
+    let name = "9-config-error";
+    if !p.wanted(name) {
+        return;
+    }
+    let error = "expected `,` or `}` at line 12 column 5";
+    let ui = &p.ui;
+    ui.set_error_text(error.into());
+    ui.set_page(Page::ConfigError);
+    p.shot(name);
+    let state = wakey_ui::pages::config_error::ConfigError {
+        title: p.texts.labels.config_error.clone(),
+        error: error.into(),
+        help: p.texts.labels.config_error_help.clone(),
+    };
+    let ours = buoyant::render(state, wakey_ui::pages::config_error::view);
+    let slint = &p.buffers.borrow()[p.front.get()];
+    let differ = buoyant::compare(&p.out, name, slint, &ours);
+    println!("         {name}: buoyant differs in {differ} pixels");
 }

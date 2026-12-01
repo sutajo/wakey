@@ -106,7 +106,7 @@ Shared state: the system I2C bus is `Arc<Mutex<SysI2c>>` (`SharedI2c`), locked p
 9. Slint platform, the window, the pages' view models, the list layers, the idle timeout, `app::power`, the clock screen's once-a-second tick (alarms, then view model).
 10. `ambient::start` takes the backlight (full, then the room's light); the render loop runs forever.
 
-**A broken `config.json`:** a file that cannot be read (JSON error, read error) stops the clock on an error page (`Page::ConfigError`) with the parser's message: no alarms, no Wi-Fi, nothing written, so the file is not replaced by defaults later. A missing file is the first setup: defaults, unless a `config.tmp` from an interrupted save is there and parses; that one is renamed into place and used.
+**A broken `config.json`:** a file that cannot be read (JSON error, read error) stops the clock on an error page (`wakey_ui::pages::config_error`, the first page on buoyant; nothing of Slint runs then) with the parser's message: no alarms, no Wi-Fi, nothing written, so the file is not replaced by defaults later. A missing file is the first setup: defaults, unless a `config.tmp` from an interrupted save is there and parses; that one is renamed into place and used.
 
 ## Display pipeline
 

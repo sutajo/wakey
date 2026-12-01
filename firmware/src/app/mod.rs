@@ -325,20 +325,24 @@ async fn app(
 }
 
 /// `config.json` is broken: says so on screen and goes no further (no
-/// alarms, no Wi-Fi, nothing written).
+/// alarms, no Wi-Fi, nothing written). The page is buoyant's (`wakey-ui`);
+/// nothing of Slint runs.
 async fn config_error(
     display: crate::display::Display,
     mut backlight: crate::board::Backlight,
     error: String,
 ) -> ! {
+    use wakey_ui::pages::config_error::{ConfigError, view};
     let mut rot = PpaRotator::new().expect("PPA");
-    let window = platform::init();
-    let ui = new_window();
-    ui.set_error_text(error.into());
-    ui.set_page(Page::ConfigError);
-    ui.show().expect("show");
+    let labels = &texts::get().labels;
+    let page = ConfigError {
+        title: labels.config_error.clone(),
+        error,
+        help: labels.config_error_help.clone(),
+    };
+    let screen = crate::ui::buoyant::BuoyantScreen::new(page, view);
     let _ = backlight.set_level(0.6);
-    render_loop::run(window, display, &mut rot, None).await
+    render_loop::run(screen, display, &mut rot, None).await
 }
 
 /// Repaints the whole window when the pixel dimming changes (the light

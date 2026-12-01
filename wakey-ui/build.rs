@@ -2,6 +2,8 @@
 //! 8-bit coverage maps (`$OUT_DIR/<name>.alpha`) and a glyph table per size
 //! (`$OUT_DIR/fonts.rs`, `include!`d by `src/font.rs`). Drawing then only
 //! blends rows of coverage: no font file and no rasterizer on the device.
+//! Glyphs, advances and line metrics are made as Slint made its embedded
+//! ones (same rasterizer, same rounding), so text sits where it did.
 //!
 //! The text sizes (30 and 40 px) get ASCII, every character of the
 //! languages' texts (`wakey-core/lang/*.json`) and [`EXTRA`] for what
@@ -58,8 +60,19 @@ fn main() {
     let ttf = manifest.join("../firmware/ui/fonts/Inter-24pt-Medium.ttf");
     println!("cargo:rerun-if-changed={}", ttf.display());
     let bytes = fs::read(&ttf).unwrap_or_else(|e| panic!("{}: {e}", ttf.display()));
-    let font =
-        fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).expect("Inter Medium");
+    let font = swash::FontRef::from_index(&bytes, 0).expect("Inter Medium");
+    // The vertical metrics as Slint reads them (`i-slint-compiler`'s
+    // `embed_glyphs`: skrifa, unscaled).
+    let metrics = {
+        use skrifa::MetadataProvider as _;
+        let font = skrifa::FontRef::from_index(&bytes, 0).expect("Inter Medium");
+        font.metrics(
+            skrifa::instance::Size::unscaled(),
+            skrifa::instance::LocationRef::default(),
+        )
+    };
+    let upem = f32::from(metrics.units_per_em);
+    let mut context = swash::scale::ScaleContext::new();
 
     let ascii: String = (' '..='~').collect();
     let text = format!(
@@ -98,12 +111,15 @@ fn main() {
     let mut code = String::new();
     for size in sizes {
         let px = f32::from(size.px);
-        let lines = font
-            .horizontal_line_metrics(px)
-            .expect("horizontal metrics");
-        let ascent = lines.ascent.round() as i32;
-        let descent = lines.descent.round() as i32;
-        let line_gap = lines.line_gap.round() as i32;
+        // Slint's `PixelFont` metrics: each truncated to whole pixels on
+        // its own; the line is `height` high (put in the line gap).
+        let ascent = (px * metrics.ascent / upem) as i32;
+        let descent = (px * metrics.descent / upem) as i32;
+        let height = (px * (metrics.ascent - metrics.descent) / upem) as i32;
+        let line_gap = height - (ascent - descent);
+        let scale = px / upem;
+        let glyph_metrics = font.glyph_metrics(&[]);
+        let mut scaler = context.builder(font).size(px).build();
         let mut chars: Vec<char> = size.chars.chars().collect();
         chars.sort_unstable();
         chars.dedup();
@@ -111,21 +127,34 @@ fn main() {
         let mut coverage = Vec::new();
         let mut table = String::new();
         for ch in chars {
-            let (m, bitmap) = font.rasterize(ch, px);
-            // fontdue: `ymin` is the bitmap's bottom relative to the
-            // baseline (y up); the line's baseline is `ascent` below its top.
-            let top = ascent - (m.ymin + m.height as i32);
+            // As Slint embeds a glyph (`embed_alpha_map_glyphs`): swash's
+            // outline as an alpha map, placed in whole pixels; the advance in
+            // 1/64 px, truncated.
+            let id = font.charmap().map(ch);
+            if id == 0 {
+                continue;
+            }
+            let advance64 = (glyph_metrics.advance_width(id) * scale * 64.0) as i64;
+            let image = swash::scale::Render::new(&[swash::scale::Source::Outline])
+                .format(swash::zeno::Format::Alpha)
+                .render(&mut scaler, id);
+            let (left, top, width, height, data) = match image {
+                Some(i) => {
+                    let p = i.placement;
+                    (p.left, p.top, p.width, p.height, i.data)
+                }
+                None => (0, 0, 0, 0, Vec::new()),
+            };
+            // `top` is the bitmap's top above the baseline; the line's
+            // baseline is `ascent` below its top.
             write!(
                 table,
-                "GlyphInfo {{ ch: {ch:?}, advance: {}, left: {}, top: {top}, width: {}, height: {}, offset: {} }},",
-                m.advance_width.round() as u32,
-                m.xmin,
-                m.width,
-                m.height,
+                "GlyphInfo {{ ch: {ch:?}, advance64: {advance64}, left: {left}, top: {}, width: {width}, height: {height}, offset: {} }},",
+                ascent - top,
                 coverage.len(),
             )
             .expect("write");
-            coverage.extend_from_slice(&bitmap);
+            coverage.extend_from_slice(&data);
         }
         let file = format!("{}.alpha", size.name.to_lowercase());
         fs::write(out.join(&file), &coverage).expect("write coverage");
