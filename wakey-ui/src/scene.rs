@@ -21,6 +21,8 @@ pub const HEIGHT: u32 = 720;
 /// A page on buoyant, recorded frame by frame.
 pub struct Scene<S, V: ViewLayout<S>, F> {
     app: App<V, S, F>,
+    /// What it covers: the screen, or a list row drawn offscreen.
+    size: Size,
     lists: [DisplayList; 2],
     /// Index of the last recorded frame in `lists`.
     current: usize,
@@ -40,8 +42,14 @@ where
     F: Fn(&S) -> V,
 {
     pub fn new(state: S, view: F) -> Self {
+        Self::with_size(state, view, WIDTH, HEIGHT)
+    }
+
+    /// A scene of `width × height` (a list row, drawn offscreen).
+    pub fn with_size(state: S, view: F, width: u32, height: u32) -> Self {
         Self {
-            app: App::new(state, Size::new(WIDTH, HEIGHT), view),
+            app: App::new(state, Size::new(width, height), view),
+            size: Size::new(width, height),
             lists: [DisplayList::default(), DisplayList::default()],
             current: 0,
             previous: Region::default(),
@@ -77,13 +85,18 @@ where
         self.app.set_time(time);
         let next = 1 - self.current;
         self.lists[next].clear();
-        let mut recorder = Recorder::new(&mut self.lists[next], Size::new(WIDTH, HEIGHT));
+        let mut recorder = Recorder::new(&mut self.lists[next], self.size);
         self.app.render_animated(&mut recorder, &crate::theme::TEXT);
         self.animating = recorder.animating();
 
         let mut changed = Region::default();
         if self.first {
-            changed.add(Rect::new(0, 0, WIDTH as i32, HEIGHT as i32));
+            changed.add(Rect::new(
+                0,
+                0,
+                self.size.width as i32,
+                self.size.height as i32,
+            ));
             self.first = false;
         } else {
             damage::diff(&self.lists[self.current], &self.lists[next], &mut changed);

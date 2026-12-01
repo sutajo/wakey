@@ -79,6 +79,39 @@ where
     buf
 }
 
+/// A `w × h` scene of `view` over `state`, after `script` ran on it
+/// (touches, a timer's call), drawn whole at time `at`.
+pub fn render_scene<S, V, F>(
+    state: S,
+    view: F,
+    (w, h): (u32, u32),
+    script: impl FnOnce(&mut Scene<S, V, F>),
+    at: Duration,
+) -> Vec<Rgb565Pixel>
+where
+    S: 'static,
+    V: View<Color, S>,
+    V::FocusTree: DefaultFocus,
+    V::Renderables: AnimatedJoin,
+    F: Fn(&S) -> V,
+{
+    let mut scene = Scene::with_size(state, view, w, h);
+    scene.record(Duration::ZERO, &mut Region::default());
+    script(&mut scene);
+    scene.record(at, &mut Region::default());
+    let (w, h) = (w as usize, h as usize);
+    let mut buf = vec![Rgb565Pixel(0); w * h];
+    let mut line = vec![0u16; w];
+    for y in 0..h {
+        line.fill(0);
+        raster::render_span(scene.list(), y as i32, 0, &mut line);
+        for (d, s) in buf[y * w..][..w].iter_mut().zip(&line) {
+            d.0 = *s;
+        }
+    }
+    buf
+}
+
 /// Saves `buoyant` next to `slint` (already saved as `<name>.png`) and their
 /// difference; returns the number of pixels that differ.
 pub fn compare(out: &Path, name: &str, slint: &[Rgb565Pixel], buoyant: &[Rgb565Pixel]) -> usize {

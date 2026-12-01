@@ -311,9 +311,9 @@ impl Preview {
     /// Saves the screen with row `i` as the firmware's list layer shows it
     /// swiped `d` px left: its content picture (corners on red) moved left,
     /// the delete button picture in the gap.
-    fn shot_swipe(&self, name: &str, i: usize, d: usize) {
+    fn shot_swipe(&self, name: &str, i: usize, d: usize) -> Option<Vec<Rgb565Pixel>> {
         if !self.wanted(name) {
-            return;
+            return None;
         }
         let mut screen = self.render();
         let layout = self.ui.global::<AlarmListLayout>();
@@ -340,6 +340,7 @@ impl Preview {
         }
         let path = self.save(name, &screen);
         println!("         {}", path.display());
+        Some(screen)
     }
 
     /// Renders until the running animations (e.g. the tab bar's slide) have
@@ -1075,6 +1076,143 @@ fn photo_scenes(p: &Preview, jpeg: Option<&Path>) {
     *p.photo.borrow_mut() = None;
 }
 
+/// The alarm list's rows on buoyant.
+fn list_rows(rows: &[AlarmRow]) -> Vec<wakey_ui::pages::alarm_list::AlarmRow> {
+    rows.iter()
+        .map(|r| wakey_ui::pages::alarm_list::AlarmRow {
+            id: r.id as u32,
+            time: r.time.to_string(),
+            name: r.name.to_string(),
+            days: r.days as u8,
+            enabled: r.enabled,
+            next: r.next,
+        })
+        .collect()
+}
+
+/// The alarm list's state on buoyant with its words.
+fn list_state(p: &Preview, rows: &[AlarmRow]) -> wakey_ui::pages::alarm_list::AlarmListState {
+    use wakey_ui::pages::alarm_list::{AlarmListState, ListLabels, RowLabels};
+    let l = &p.texts.labels;
+    AlarmListState {
+        rows: list_rows(rows),
+        labels: ListLabels {
+            clock: l.clock.clone(),
+            new_alarm: l.new_alarm.clone(),
+            no_alarms: l.no_alarms.clone(),
+            row: RowLabels {
+                delete: l.delete.clone(),
+                weekdays: p.texts.weekdays_short.clone(),
+            },
+        },
+        ..Default::default()
+    }
+}
+
+/// A row as buoyant's list layer renders it (`row_page`).
+fn list_row_picture(
+    state: &wakey_ui::pages::alarm_list::AlarmListState,
+    i: usize,
+    dx: i32,
+    highlighted: bool,
+    underlay: bool,
+) -> Vec<Rgb565Pixel> {
+    use wakey_ui::pages::alarm_list::{PITCH, RowPage, WIDTH, row_page};
+    buoyant::render_scene(
+        RowPage {
+            alarm: state.rows[i].clone(),
+            dx,
+            highlighted,
+            underlay,
+            labels: state.labels.row.clone(),
+        },
+        row_page,
+        (WIDTH, PITCH),
+        |_| {},
+        Duration::ZERO,
+    )
+}
+
+/// The list scene just saved (or `slint`'s picture), on buoyant from
+/// `state` after `script` at `at`; compared, then its rows checked against
+/// buoyant's list layer pictures (and those against Slint's).
+fn compare_list<V, F>(
+    p: &Preview,
+    name: &str,
+    state: &wakey_ui::pages::alarm_list::AlarmListState,
+    view: F,
+    script: impl FnOnce(&mut wakey_ui::scene::Scene<wakey_ui::pages::alarm_list::AlarmListState, V, F>),
+    at: Duration,
+) -> Option<Vec<Rgb565Pixel>>
+where
+    V: wakey_ui::buoyant::view::View<wakey_ui::Color, wakey_ui::pages::alarm_list::AlarmListState>,
+    V::FocusTree: wakey_ui::buoyant::focus::DefaultFocus,
+    V::Renderables: wakey_ui::buoyant::render::AnimatedJoin,
+    F: Fn(&wakey_ui::pages::alarm_list::AlarmListState) -> V,
+{
+    if !p.wanted(name) {
+        return None;
+    }
+    let ours = buoyant::render_scene(state.clone(), view, (W as u32, H as u32), script, at);
+    let slint = &p.buffers.borrow()[p.front.get()];
+    let differ = buoyant::compare(&p.out, name, slint, &ours);
+    println!("         {name}: buoyant differs in {differ} pixels");
+    Some(ours)
+}
+
+/// A finger on the alarm list's first row, held past 40 ms (the hold's
+/// timer has run).
+fn hold_first_row<V, F>(
+    sc: &mut wakey_ui::scene::Scene<wakey_ui::pages::alarm_list::AlarmListState, V, F>,
+) where
+    V: wakey_ui::buoyant::view::View<wakey_ui::Color, wakey_ui::pages::alarm_list::AlarmListState>,
+    V::FocusTree: wakey_ui::buoyant::focus::DefaultFocus,
+    V::Renderables: wakey_ui::buoyant::render::AnimatedJoin,
+    F: Fn(&wakey_ui::pages::alarm_list::AlarmListState) -> V,
+{
+    sc.touch(wakey_ui::scene::Phase::Started, 600, 207);
+    sc.state_mut().hold_elapsed();
+}
+
+/// Each row wholly in view of buoyant's list at `screen` against buoyant's
+/// list layer picture of it, and that against Slint's.
+fn check_list_rows(
+    p: &Preview,
+    what: &str,
+    state: &wakey_ui::pages::alarm_list::AlarmListState,
+    screen: &[Rgb565Pixel],
+) {
+    use wakey_ui::pages::alarm_list::{HEIGHT, PITCH, WIDTH, X, Y};
+    let (w, pitch) = (WIDTH as usize, PITCH as i32);
+    let mut checked = 0;
+    for i in 0..state.rows.len() {
+        let top = i as i32 * pitch - state.scroll;
+        if top < 0 || top + pitch > HEIGHT as i32 {
+            continue;
+        }
+        let ours = list_row_picture(state, i, 0, false, false);
+        let slint = p.render_row(
+            p.ui.global::<AlarmList>().get_rows().row_data(i).unwrap(),
+            0.0,
+            false,
+            false,
+        );
+        let layer_differs = ours.iter().zip(&slint).filter(|(a, b)| a.0 != b.0).count();
+        assert_eq!(
+            layer_differs, 0,
+            "{what}: row {i}: buoyant's picture differs from Slint's"
+        );
+        for y in 0..pitch {
+            let s = ((Y + top + y) * W as i32 + X) as usize;
+            let r = y as usize * w;
+            let n = (0..w).filter(|&x| screen[s + x] != ours[r + x]).count();
+            assert_eq!(n, 0, "{what}: row {i} differs from its picture at line {y}");
+        }
+        checked += 1;
+    }
+    println!("         {what}: {checked} buoyant rows match the list layer's (and Slint's)");
+}
+
 fn alarm_list_scenes(p: &Preview) {
     let ui = &p.ui;
     let list = ui.global::<AlarmList>();
@@ -1090,10 +1228,21 @@ fn alarm_list_scenes(p: &Preview) {
         .iter()
         .map(|a| row(a, a.id == 1))
         .collect();
-    list.set_rows(ModelRc::new(VecModel::from(rows)));
+    list.set_rows(ModelRc::new(VecModel::from(rows.clone())));
     ui.set_page(Page::AlarmList);
     p.shot("1-list");
     p.check_rows("still list");
+    let ours = list_state(p, &rows);
+    if let Some(screen) = compare_list(
+        p,
+        "1-list",
+        &ours,
+        wakey_ui::pages::alarm_list::view,
+        |_| {},
+        Duration::ZERO,
+    ) {
+        check_list_rows(p, "still list", &ours, &screen);
+    }
     list.on_delete(|id| println!("delete {id}"));
     list.on_open(|id| println!("open {id}"));
     list.on_toggle(|id, on| println!("toggle {id} {on}"));
@@ -1105,6 +1254,14 @@ fn alarm_list_scenes(p: &Preview) {
     p.press(600.0, 207.0);
     p.run(130);
     p.shot("1-list-first-press");
+    compare_list(
+        p,
+        "1-list-first-press",
+        &ours,
+        wakey_ui::pages::alarm_list::view,
+        hold_first_row,
+        Duration::from_millis(130),
+    );
     p.cancel();
     p.run(300);
     // Hold a row: it lights up after 40 ms. Then the touch is taken over
@@ -1112,6 +1269,14 @@ fn alarm_list_scenes(p: &Preview) {
     p.press(600.0, 207.0);
     p.run(160);
     p.shot("1-list-pressed");
+    compare_list(
+        p,
+        "1-list-pressed",
+        &ours,
+        wakey_ui::pages::alarm_list::view,
+        hold_first_row,
+        Duration::from_millis(160),
+    );
     p.cancel();
     p.run(300);
     p.check_rows("after a cancelled press");
@@ -1119,10 +1284,45 @@ fn alarm_list_scenes(p: &Preview) {
     p.press(1150.0, 369.0);
     p.run(160);
     p.shot("1-list-switch-held");
+    compare_list(
+        p,
+        "1-list-switch-held",
+        &ours,
+        wakey_ui::pages::alarm_list::view,
+        |sc| {
+            sc.touch(wakey_ui::scene::Phase::Started, 1150, 369);
+            sc.state_mut().hold_elapsed();
+        },
+        Duration::from_millis(160),
+    );
     p.cancel();
     p.run(300);
     // The second row halfway to deleting, as the list layer draws it.
-    p.shot_swipe("1-list-swiped", 1, 500);
+    if let Some(slint) = p.shot_swipe("1-list-swiped", 1, 500) {
+        // The same from buoyant's pictures over buoyant's list.
+        use wakey_ui::pages::alarm_list::{PITCH, WIDTH, X, Y};
+        let mut screen = buoyant::render_scene(
+            ours.clone(),
+            wakey_ui::pages::alarm_list::view,
+            (W as u32, H as u32),
+            |_| {},
+            Duration::ZERO,
+        );
+        let (w, d, top) = (WIDTH as usize, 500, Y as usize + PITCH as usize);
+        let content = list_row_picture(&ours, 1, 0, true, true);
+        let underlay = list_row_picture(&ours, 1, -10_000, false, false);
+        for y in 0..PITCH as usize {
+            for x in 0..w {
+                screen[(top + y) * W + X as usize + x] = if x < w - d {
+                    content[y * w + x + d]
+                } else {
+                    underlay[y * w + x]
+                };
+            }
+        }
+        let differ = buoyant::compare(&p.out, "1-list-swiped", &slint, &screen);
+        println!("         1-list-swiped: buoyant differs in {differ} pixels");
+    }
     // A press that turns into a scroll, as the firmware hands it over: the
     // list layer takes the touch (the page gets a cancel), scrolls, and
     // hands the list back where it stopped.
@@ -1137,6 +1337,20 @@ fn alarm_list_scenes(p: &Preview) {
     p.run(300);
     p.shot("1-list-scrolled");
     p.check_rows("scrolled list");
+    let scrolled = wakey_ui::pages::alarm_list::AlarmListState {
+        scroll: 310,
+        ..ours.clone()
+    };
+    if let Some(screen) = compare_list(
+        p,
+        "1-list-scrolled",
+        &scrolled,
+        wakey_ui::pages::alarm_list::view,
+        |_| {},
+        Duration::ZERO,
+    ) {
+        check_list_rows(p, "scrolled list", &scrolled, &screen);
+    }
     // Tap a switch: `toggle` is printed.
     p.press(1150.0, 207.0);
     p.release(1150.0, 207.0);
@@ -1145,6 +1359,14 @@ fn alarm_list_scenes(p: &Preview) {
     list.set_rows(ModelRc::new(VecModel::from(Vec::<AlarmRow>::new())));
     ui.set_page(Page::AlarmList);
     p.shot("1-list-empty");
+    compare_list(
+        p,
+        "1-list-empty",
+        &list_state(p, &[]),
+        wakey_ui::pages::alarm_list::view,
+        |_| {},
+        Duration::ZERO,
+    );
 }
 
 /// The alarm page's labels on buoyant.
