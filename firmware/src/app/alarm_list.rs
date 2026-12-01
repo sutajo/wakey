@@ -11,7 +11,7 @@ use super::alarm::AlarmClock;
 use super::pages::{self, UiState};
 use super::screens::{AppWindow, Page};
 use super::{Ctx, alarm_page, show_page, texts};
-use crate::ui::buoyant::OffscreenScene;
+use crate::ui::buoyant::{OffscreenScene, SceneState};
 use crate::ui::list_layer::{Layout, ListLayer, ListSource, SwipeEnd, SwipePart};
 use crate::ui::screen::Offscreen;
 use slint::{Timer, TimerMode};
@@ -20,10 +20,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 use std::time::Duration;
 use wakey_core::alarm::{self, AlarmConfig};
-use wakey_ui::Color;
-use wakey_ui::buoyant::focus::DefaultFocus;
-use wakey_ui::buoyant::render::AnimatedJoin;
-use wakey_ui::buoyant::view::View;
 use wakey_ui::pages::alarm_list::{
     self as page, AlarmRow, ListAction, ListLabels, RowLabels, RowPage,
 };
@@ -157,23 +153,6 @@ fn show_error(error: String) {
     pages::post(move |s: &mut UiState| s.alarm_list.error = error);
 }
 
-/// Shows a row in the list layer's row scene.
-trait ShowRow {
-    fn show(&self, f: &dyn Fn(&mut RowPage));
-}
-
-impl<V, F> ShowRow for OffscreenScene<RowPage, V, F>
-where
-    V: View<Color, RowPage>,
-    V::FocusTree: DefaultFocus,
-    V::Renderables: AnimatedJoin,
-    F: Fn(&RowPage) -> V,
-{
-    fn show(&self, f: &dyn Fn(&mut RowPage)) {
-        self.update(f);
-    }
-}
-
 /// The list layer for the alarm list.
 pub fn layer(ctx: &Rc<Ctx>) -> ListLayer<Rows> {
     let layout = Layout {
@@ -212,7 +191,7 @@ pub fn layer(ctx: &Rc<Ctx>) -> ListLayer<Rows> {
 /// at a time by a scene of one row.
 pub struct Rows {
     ctx: Rc<Ctx>,
-    scene: Rc<dyn ShowRow>,
+    scene: Rc<dyn SceneState<RowPage>>,
 }
 
 impl Rows {
@@ -223,7 +202,7 @@ impl Rows {
     /// Makes the row scene show row `i`, its content moved by `dx`.
     fn show(&self, i: usize, dx: i32, highlighted: bool, underlay: bool) {
         if let Some(alarm) = self.row(i) {
-            self.scene.show(&move |p: &mut RowPage| {
+            self.scene.update(&move |p: &mut RowPage| {
                 p.alarm.clone_from(&alarm);
                 p.dx = dx;
                 p.highlighted = highlighted;

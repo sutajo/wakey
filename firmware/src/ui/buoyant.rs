@@ -181,6 +181,25 @@ where
     }
 }
 
+/// What a list's rows need of their [`OffscreenScene`], its view's types
+/// left out: changing the state it draws next.
+pub trait SceneState<S> {
+    fn update(&self, f: &dyn Fn(&mut S));
+}
+
+impl<S, V, F> SceneState<S> for OffscreenScene<S, V, F>
+where
+    S: 'static,
+    V: View<Color, S>,
+    V::FocusTree: DefaultFocus,
+    V::Renderables: AnimatedJoin,
+    F: Fn(&S) -> V,
+{
+    fn update(&self, f: &dyn Fn(&mut S)) {
+        OffscreenScene::update(self, f);
+    }
+}
+
 impl<S, V, F> super::screen::Offscreen for OffscreenScene<S, V, F>
 where
     S: 'static,

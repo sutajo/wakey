@@ -1,32 +1,27 @@
-//! The photo grid's view model (`PhotosPage` in
-//! `ui/wakey/photo_page.slint`): every photo in `images/` as a tile, four
+//! The photo grid's view model (`wakey_ui::pages::photos`, on buoyant):
+//! every photo in `images/` as a tile, four
 //! to a row, the one on the clock now marked; photos still being prepared
 //! (with how far they are), arriving by AirDrop or that could not be read
 //! have tiles of their own. A tap selects a photo or lets it go; "Delete"
 //! asks, then deletes the selected ones.
 //!
 //! The grid scrolls on the list layer in its mode that always shows the
-//! list ([`layer`]): a row is rendered with its four thumbnails as images
-//! only while it is rendered (16 visible thumbnails as Slint images would
-//! not fit in memory), and taps come from the layer
+//! list ([`layer`]): a row is rendered with its four thumbnails as pictures
+//! only while it is rendered (`photo_row`; one row's are kept), and taps
+//! come from the layer
 //! ([`ListSource::tapped`]). The selection's frames are not in the rows:
 //! the layer blends them in ([`ListSource::framed`]), so a tap does not
 //! render a row again.
 
-use super::screens::{
-    AppWindow, Page, PhotoGrid, PhotoGridLayout, PhotoTile, PhotoTileKind, Theme,
-};
+use super::pages::{self, UiState};
+use super::screens::{AppWindow, Page};
 use super::{Ctx, background, show_page, texts};
 use crate::photos::{self, EntryState};
-use crate::ui::list_layer::{
-    self, Buffers, Frames, Layout, ListLayer, ListSource, SwipeEnd, SwipePart,
-};
-use crate::ui::{platform, rgb565};
+use crate::ui::buoyant::{OffscreenScene, SceneState};
+use crate::ui::list_layer::{Buffers, Frames, Layout, ListLayer, ListSource, SwipeEnd, SwipePart};
+use crate::ui::screen::Offscreen;
 use crate::{airdrop, photos::Entry};
-use slint::{
-    ComponentHandle, Image, ModelRc, Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode,
-    VecModel,
-};
+use slint::{Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -36,9 +31,10 @@ use std::time::Duration;
 use wakey_core::airdrop::Kind;
 use wakey_core::lang::fill;
 use wakey_core::photo::{self as photo_file, THUMB_H, THUMB_W};
-
-/// Tiles per row.
-const COLUMNS: usize = 4;
+use wakey_ui::pages::photos::{
+    self as page, COLUMNS, PhotoRow, PhotosAction, PhotosLabels, Tile, TileLabels,
+};
+use wakey_ui::picture::{self, PictureId};
 /// A preparing tile's bar moves in these steps (per mille): each step
 /// renders its row again, thumbnails and all.
 const PREPARING_STEP: u32 = 50;
@@ -97,6 +93,8 @@ pub struct PhotoPageState {
     /// The grid was left: the row view drops its thumbnails at the next
     /// refresh (`PhotoRows::release`).
     release: Cell<bool>,
+    /// The question before deleting shows (the layer draws nothing).
+    confirming: Cell<bool>,
     /// Refreshes the tiles while the page shows.
     timer: Timer,
 }
@@ -109,8 +107,8 @@ pub fn open(window: &AppWindow, ctx: &Ctx) {
     ctx.photos.selected.borrow_mut().clear();
     ctx.photos.scroll.set(0.0);
     ctx.photos.read_at.set(None);
-    window.global::<PhotoGrid>().set_confirming(false);
-    refresh(window, ctx);
+    set_confirming(ctx, false, String::new());
+    refresh(ctx);
     airdrop::set_wanted(true);
     show_page(window, ctx, Page::Photos);
 }
@@ -120,57 +118,77 @@ pub fn leave(ctx: &Ctx) {
     ctx.photos.release.set(true);
 }
 
-/// Connects the page's callbacks and keeps its tiles current.
-pub fn start(window: &AppWindow, ctx: &Rc<Ctx>) {
-    set_corner_caps(window);
-    let grid = window.global::<PhotoGrid>();
-    grid.on_back(ctx.with(|window, ctx| show_page(window, ctx, Page::Settings)));
-    grid.on_delete(ctx.with(|window, ctx| {
-        let n = ctx.photos.selected.borrow().len();
-        if n == 0 {
-            return;
-        }
-        let t = &texts::get().settings;
-        let question = if n == 1 {
-            t.photos_delete_question_one.clone()
-        } else {
-            fill(&t.photos_delete_question, &[("n", &n)])
-        };
-        let grid = window.global::<PhotoGrid>();
-        grid.set_question(question.into());
-        grid.set_confirming(true);
-    }));
-    grid.on_cancel(ctx.with(|window, _| {
-        window.global::<PhotoGrid>().set_confirming(false);
-    }));
-    grid.on_confirm(ctx.with(|window, ctx| {
-        let names: Vec<String> = std::mem::take(&mut *ctx.photos.selected.borrow_mut())
-            .into_iter()
-            .collect();
-        log::info!("photos: deleting {} from the grid", names.len());
-        // Gone from the grid at once; the files go on the `photos` thread.
-        ctx.photos
-            .tiles
-            .borrow_mut()
-            .retain(|t| !(t.selectable() && names.contains(&t.name)));
-        photos::delete(names);
-        window.global::<PhotoGrid>().set_confirming(false);
-        refresh(window, ctx);
-    }));
+/// Gives the page its words and keeps its tiles current.
+pub fn start(ctx: &Rc<Ctx>) {
+    let l = &texts::get().labels;
+    let labels = PhotosLabels {
+        settings: l.settings.clone(),
+        delete: l.delete.clone(),
+        cancel: l.cancel.clone(),
+        photos_removed: l.photos_removed.clone(),
+    };
+    pages::post(move |s: &mut UiState| s.photos.labels = labels);
     ctx.photos.timer.start(
         TimerMode::Repeated,
         Duration::from_millis(500),
         ctx.with(|window, ctx| {
             if window.get_page() == Page::Photos {
-                refresh(window, ctx);
+                refresh(ctx);
             }
         }),
     );
 }
 
+/// The question before deleting, shown or not.
+fn set_confirming(ctx: &Ctx, on: bool, question: String) {
+    ctx.photos.confirming.set(on);
+    pages::post(move |s: &mut UiState| {
+        s.photos.confirming = on;
+        s.photos.question = question;
+    });
+}
+
+/// What the page did.
+pub fn on_action(ctx: &Ctx, action: PhotosAction) {
+    let Some(window) = ctx.window.upgrade() else {
+        return;
+    };
+    match action {
+        PhotosAction::Back => show_page(&window, ctx, Page::Settings),
+        PhotosAction::Delete => {
+            let n = ctx.photos.selected.borrow().len();
+            if n == 0 {
+                return;
+            }
+            let t = &texts::get().settings;
+            let question = if n == 1 {
+                t.photos_delete_question_one.clone()
+            } else {
+                fill(&t.photos_delete_question, &[("n", &n)])
+            };
+            set_confirming(ctx, true, question);
+        }
+        PhotosAction::Cancel => set_confirming(ctx, false, String::new()),
+        PhotosAction::Confirm => {
+            let names: Vec<String> = std::mem::take(&mut *ctx.photos.selected.borrow_mut())
+                .into_iter()
+                .collect();
+            log::info!("photos: deleting {} from the grid", names.len());
+            // Gone from the grid at once; the files go on the `photos` thread.
+            ctx.photos
+                .tiles
+                .borrow_mut()
+                .retain(|t| !(t.selectable() && names.contains(&t.name)));
+            photos::delete(names);
+            set_confirming(ctx, false, String::new());
+            refresh(ctx);
+        }
+    }
+}
+
 /// Brings the tiles, the title and "Delete" up to date. The photo list is
 /// read from the card only when something changed it.
-fn refresh(window: &AppWindow, ctx: &Ctx) {
+fn refresh(ctx: &Ctx) {
     let state = &ctx.photos;
     if !state.missing.borrow().is_empty() {
         state.retry.set(state.retry.get().wrapping_add(1));
@@ -262,17 +280,17 @@ fn refresh(window: &AppWindow, ctx: &Ctx) {
             total => fill(&t.photos_count, &[("n", &total)]),
         }
     };
-    let grid = window.global::<PhotoGrid>();
-    if grid.get_title().as_str() != title {
-        grid.set_title(title.into());
-    }
-    if grid.get_can_delete() != (n > 0) {
-        grid.set_can_delete(n > 0);
-    }
+    let can_delete = n > 0;
+    pages::post(move |s: &mut UiState| {
+        if s.photos.title != title || s.photos.can_delete != can_delete {
+            s.photos.title = title;
+            s.photos.can_delete = can_delete;
+        }
+    });
 }
 
 /// A tap on tile `i`: selected, or no longer.
-fn toggle(window: &AppWindow, ctx: &Ctx, i: usize) {
+fn toggle(ctx: &Ctx, i: usize) {
     let name = {
         let tiles = ctx.photos.tiles.borrow();
         match tiles.get(i) {
@@ -286,45 +304,17 @@ fn toggle(window: &AppWindow, ctx: &Ctx, i: usize) {
             selected.insert(name);
         }
     }
-    refresh(window, ctx);
+    refresh(ctx);
 }
 
 /// Free PSRAM left after a thumbnail is made (for Slint's own rendering).
 const THUMB_MARGIN: usize = 128 * 1024;
 
-/// A photo's thumbnail upright as a `w` × `h` image (the tile's size, or
-/// smaller for the Photos tab's strip: nearest pixels). `None` when it
-/// cannot be read, or when memory is short now (a conversion holds ~0.4 MB):
-/// the caller shows the tile without it, and in the latter case tries again
-/// later.
-pub fn thumbnail(picture: &Path, w: usize, h: usize) -> Result<Image, NoThumbnail> {
-    if !photos::psram_room(w * h * 3, THUMB_MARGIN) {
-        return Err(NoThumbnail::Memory);
-    }
-    photos::with_thumbnail(picture, |header, stored| {
-        let o = header.orientation;
-        let (sw, sh) = photo_file::thumb_size(o);
-        let mut buf = SharedPixelBuffer::<Rgb8Pixel>::new(w as u32, h as u32);
-        for (k, p) in buf.make_mut_slice().iter_mut().enumerate() {
-            let (ux, uy) = (k % w * THUMB_W / w, k / w * THUMB_H / h);
-            let (x, y) = photo_file::stored_at(o, sw, sh, ux, uy);
-            let i = (y * sw + x) * 2;
-            let v = u16::from_le_bytes([stored[i], stored[i + 1]]);
-            let (r, g, b) = (v >> 11, (v >> 5) & 63, v & 31);
-            *p = Rgb8Pixel {
-                r: (r << 3 | r >> 2) as u8,
-                g: (g << 2 | g >> 4) as u8,
-                b: (b << 3 | b >> 2) as u8,
-            };
-        }
-        Image::from_rgb8(buf)
-    })
-    .ok_or(NoThumbnail::Unreadable)
-}
-
-/// [`thumbnail`] as RGB565, the panel's format, for a page on buoyant
-/// (`wakey_ui::picture`): the stored pixels as they are, a third less
-/// memory than Slint's RGB888.
+/// A photo's thumbnail upright as a `w` × `h` picture (the tile's size, or
+/// smaller for the Photos tab's strip: nearest pixels), RGB565 as stored.
+/// Not made when the photo cannot be read, or when memory is short now (a
+/// conversion holds ~0.4 MB): the caller shows the tile without it, and in
+/// the latter case tries again later.
 pub fn thumbnail565(
     picture: &Path,
     w: usize,
@@ -358,54 +348,20 @@ pub enum NoThumbnail {
     Unreadable,
 }
 
-/// The caps over a photo tile's rounded corners: the page background
-/// outside the rounding ([`list_layer::corner_alpha`]), in `window`'s
-/// globals (each window has its own).
-fn set_corner_caps(window: &AppWindow) {
-    let r = window.global::<PhotoGridLayout>().get_radius().round() as usize;
-    let bg = window.global::<Theme>().get_background();
-    let alpha = list_layer::corner_alpha(r);
-    let cap = |mirror_x: bool, mirror_y: bool| {
-        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(r as u32, r as u32);
-        for (k, p) in buf.make_mut_slice().iter_mut().enumerate() {
-            let (x, y) = (k % r, k / r);
-            let (i, j) = (
-                if mirror_x { r - 1 - x } else { x },
-                if mirror_y { r - 1 - y } else { y },
-            );
-            *p = Rgba8Pixel {
-                r: bg.red(),
-                g: bg.green(),
-                b: bg.blue(),
-                a: ((u32::from(alpha[j * r + i]) * 255 + 8) / 16) as u8,
-            };
-        }
-        Image::from_rgba8(buf)
-    };
-    let grid = window.global::<PhotoGrid>();
-    grid.set_corner_tl(cap(false, false));
-    grid.set_corner_tr(cap(true, false));
-    grid.set_corner_bl(cap(false, true));
-    grid.set_corner_br(cap(true, true));
-}
-
 /// The list layer for the grid, drawing into `shared` (the alarm list's
-/// buffers: never on screen together). Call after `AppWindow` was created
-/// (its offscreen row window is the next one, see `ui::platform`).
-pub fn layer(window: &AppWindow, ctx: &Rc<Ctx>, shared: Rc<Buffers>) -> ListLayer<PhotoRows> {
-    let l = window.global::<PhotoGridLayout>();
-    let px = |v: f32| v.round() as usize;
+/// buffers: never on screen together).
+pub fn layer(ctx: &Rc<Ctx>, shared: Rc<Buffers>) -> ListLayer<PhotoRows> {
     let layout = Layout {
-        x: px(l.get_x()),
-        y: px(l.get_y()),
-        width: px(l.get_width()),
-        height: px(l.get_height()),
-        row_h: px(l.get_pitch()),
+        x: page::X as usize,
+        y: page::Y as usize,
+        width: page::WIDTH as usize,
+        height: page::HEIGHT as usize,
+        row_h: page::PITCH as usize,
         // As many rows as the shared ring holds (14 × 183 px of its 16 ×
         // 162).
         slots: 14,
-        slop: l.get_slop(),
-        background: rgb565(window.global::<Theme>().get_background()),
+        slop: page::SLOP,
+        background: wakey_ui::theme::BACKGROUND.rgb565(),
         // Always shown: the page draws no tiles.
         page_draws_still: false,
         swipe: false,
@@ -413,48 +369,43 @@ pub fn layer(window: &AppWindow, ctx: &Rc<Ctx>, shared: Rc<Buffers>) -> ListLaye
         corners: None,
         // The selection: an amber frame inside the tile's edge.
         frames: Some(Frames {
-            tile_w: px(l.get_tile_width()),
-            tile_h: px(l.get_tile_height()),
-            pitch_x: px(l.get_tile_width() + l.get_gap()),
+            tile_w: page::TILE_W as usize,
+            tile_h: page::TILE_H as usize,
+            pitch_x: (page::TILE_W + page::GAP) as usize,
             thickness: 6,
-            radius: px(l.get_radius()),
-            colour: rgb565(window.global::<Theme>().get_accent()),
+            radius: usize::from(page::RADIUS),
+            colour: wakey_ui::theme::ACCENT.rgb565(),
         }),
     };
-    let row_window = platform::offscreen_window(layout.width as u32, layout.row_h as u32);
-    let view = super::new_window();
-    set_corner_caps(&view);
-    view.set_page(Page::PhotoListRow);
-    view.show().expect("show photo row view");
+    let l = &texts::get().labels;
+    let scene = Rc::new(OffscreenScene::new(
+        PhotoRow {
+            tiles: Vec::new(),
+            labels: TileLabels {
+                now: l.tile_now.clone(),
+                failed: l.tile_failed.clone(),
+            },
+            caps: Some(page::corner_caps()),
+        },
+        page::photo_row,
+        page::WIDTH,
+        page::PITCH,
+    ));
     let rows = PhotoRows {
         ctx: ctx.clone(),
-        view,
-        row_window: row_window.clone(),
+        scene: scene.clone(),
+        pictures: RefCell::new(Vec::new()),
     };
-    ListLayer::new_in(layout, row_window, rows, Some(shared))
+    ListLayer::new_in(layout, scene as Rc<dyn Offscreen>, rows, Some(shared))
 }
 
 /// The grid as the list layer sees it: rows of four tiles, drawn one at a
-/// time by `view`, an `AppWindow` showing only a row.
+/// time by a scene of one row.
 pub struct PhotoRows {
     ctx: Rc<Ctx>,
-    view: AppWindow,
-    /// `view`'s offscreen window.
-    row_window: Rc<slint::platform::software_renderer::MinimalSoftwareWindow>,
-}
-
-/// A line renderer that draws nothing: makes Slint walk a window's items.
-struct Discard;
-
-impl slint::platform::software_renderer::LineBufferProvider for Discard {
-    type TargetPixel = slint::platform::software_renderer::Rgb565Pixel;
-    fn process_line(
-        &mut self,
-        _line: usize,
-        _range: core::ops::Range<usize>,
-        _render_fn: impl FnOnce(&mut [Self::TargetPixel]),
-    ) {
-    }
+    scene: Rc<dyn SceneState<PhotoRow>>,
+    /// The thumbnails of the row last drawn.
+    pictures: RefCell<Vec<PictureId>>,
 }
 
 impl PhotoRows {
@@ -469,18 +420,13 @@ impl PhotoRows {
             .cloned()
             .collect()
     }
-}
 
-impl PhotoRows {
-    /// Drops the last rendered row's tiles and their thumbnails (Slint lets
-    /// them go when it next walks the window: a render that draws nothing).
+    /// Drops the last rendered row's tiles and their thumbnails.
     fn release(&self) {
-        self.view
-            .set_photo_row(ModelRc::new(VecModel::from(Vec::<PhotoTile>::new())));
-        self.row_window.request_redraw();
-        self.row_window.draw_if_needed(|r| {
-            r.render_by_line(Discard);
-        });
+        for id in self.pictures.borrow_mut().drain(..) {
+            picture::remove(id);
+        }
+        self.scene.update(&|r: &mut PhotoRow| r.tiles.clear());
     }
 }
 
@@ -521,45 +467,51 @@ impl ListSource for PhotoRows {
         let started = std::time::Instant::now();
         let mut short = false;
         // The previous row's thumbnails go first: only one row's are kept.
-        // Two rows' worth (~1.1 MB) did not fit.
         self.release();
-        let tiles: Vec<PhotoTile> = self
+        let mut ids = Vec::new();
+        let tiles: Vec<Tile> = self
             .row_tiles(i)
             .into_iter()
             .map(|d| {
-                let image = match (&d.kind, &d.picture) {
+                let picture = match (&d.kind, &d.picture) {
                     // A picture that cannot be read shows as a plain tile;
                     // one that waits for memory is tried again soon.
-                    (TileKind::Photo, Some(p)) => match thumbnail(p, THUMB_W, THUMB_H) {
-                        Ok(image) => image,
+                    (TileKind::Photo, Some(p)) => match thumbnail565(p, THUMB_W, THUMB_H) {
+                        Ok(pic) => {
+                            let id = picture::insert(pic);
+                            ids.push(id);
+                            Some(id)
+                        }
                         Err(why) => {
                             short |= why == NoThumbnail::Memory;
-                            Image::default()
+                            None
                         }
                     },
-                    _ => Image::default(),
+                    _ => None,
                 };
-                PhotoTile {
+                Tile {
                     kind: match d.kind {
-                        TileKind::Photo => PhotoTileKind::Photo,
-                        TileKind::Preparing => PhotoTileKind::Preparing,
-                        TileKind::Receiving => PhotoTileKind::Receiving,
-                        TileKind::Failed => PhotoTileKind::Failed,
+                        TileKind::Photo => page::TileKind::Photo,
+                        TileKind::Preparing => page::TileKind::Preparing,
+                        TileKind::Receiving => page::TileKind::Receiving,
+                        TileKind::Failed => page::TileKind::Failed,
                     },
-                    image,
+                    picture,
                     // The layer draws the frames.
                     selected: false,
                     now: d.now,
-                    name: d.name.as_str().into(),
+                    name: d.name.clone(),
                     progress: d.progress as f32 / 1000.0,
                 }
             })
             .collect();
         let empty = tiles
             .iter()
-            .filter(|t| t.kind == PhotoTileKind::Photo && t.image.size().width == 0)
+            .filter(|t| t.kind == page::TileKind::Photo && t.picture.is_none())
             .count();
-        self.view.set_photo_row(ModelRc::new(VecModel::from(tiles)));
+        *self.pictures.borrow_mut() = ids;
+        self.scene
+            .update(&move |r: &mut PhotoRow| r.tiles.clone_from(&tiles));
         {
             let mut missing = self.ctx.photos.missing.borrow_mut();
             if short {
@@ -603,11 +555,7 @@ impl ListSource for PhotoRows {
     fn swipe_ended(&mut self, _i: usize, _end: SwipeEnd) {}
 
     fn tapped(&mut self, x: f32, y: f32) {
-        let Some(window) = self.ctx.window.upgrade() else {
-            return;
-        };
-        let l = window.global::<PhotoGridLayout>();
-        let (tile_w, tile_h, gap) = (l.get_tile_width(), l.get_tile_height(), l.get_gap());
+        let (tile_w, tile_h, gap) = (page::TILE_W as f32, page::TILE_H as f32, page::GAP as f32);
         if x < 0.0 || y < 0.0 {
             return;
         }
@@ -619,7 +567,7 @@ impl ListSource for PhotoRows {
         {
             return;
         }
-        toggle(&window, &self.ctx, row * COLUMNS + col);
+        toggle(&self.ctx, row * COLUMNS + col);
     }
 
     fn framed(&self, i: usize) -> u32 {
@@ -635,9 +583,6 @@ impl ListSource for PhotoRows {
     }
 
     fn covered(&self) -> bool {
-        self.ctx
-            .window
-            .upgrade()
-            .is_some_and(|w| w.global::<PhotoGrid>().get_confirming())
+        self.ctx.photos.confirming.get()
     }
 }

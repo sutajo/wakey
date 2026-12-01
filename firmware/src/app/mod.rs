@@ -260,7 +260,7 @@ async fn app(
     // their pages are never shown together, so they share its buffers.
     let alarm_layer = alarm_list::layer(&ctx);
     let sound_layer = sound_page::layer(&ui, alarm_layer.buffers());
-    let photo_layer = photo_page::layer(&ui, &ctx, alarm_layer.buffers());
+    let photo_layer = photo_page::layer(&ctx, alarm_layer.buffers());
     let mut list = SharedLayers::new(vec![
         Box::new(alarm_layer),
         Box::new(sound_layer),
@@ -268,7 +268,7 @@ async fn app(
     ]);
     alarm_page::start();
     sound_page::start(&ui, &ctx);
-    photo_page::start(&ui, &ctx);
+    photo_page::start(&ctx);
     let _idle = close_when_idle(&ctx);
     let _dim = repaint_when_dimmed(&ui);
     let _power = power::start(
