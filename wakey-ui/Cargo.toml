@@ -29,6 +29,10 @@ skrifa = "=0.44.0"
 serde_json = "1"
 # Rasterizes the icons' paths (the version Slint's renderer used).
 zeno = "0.3.3"
+# Parses the icons' path data as Slint's `Path` does (its versions): its arcs
+# become lyon's curves, not zeno's.
+lyon_extra = "=1.1.0"
+lyon_path = "=1.0.19"
 
 [dev-dependencies]
 png = "0.17"

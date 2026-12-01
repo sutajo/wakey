@@ -26,8 +26,31 @@ where
     V::Renderables: AnimatedJoin,
     F: Fn(&S) -> V,
 {
+    render_changed(state, view, |_| {}, Duration::ZERO, None)
+}
+
+/// `view` over `state`, then `change`d at time 0 and drawn `after` it (an
+/// animation's frame), over `under` (the photo behind the page), else black.
+pub fn render_changed<S, V, F>(
+    state: S,
+    view: F,
+    change: impl FnOnce(&mut S),
+    after: Duration,
+    under: Option<&[Rgb565Pixel]>,
+) -> Vec<Rgb565Pixel>
+where
+    S: 'static,
+    V: View<Color, S>,
+    V::FocusTree: DefaultFocus,
+    V::Renderables: AnimatedJoin,
+    F: Fn(&S) -> V,
+{
     let mut scene = Scene::new(state, view);
     scene.record(Duration::ZERO, &mut Region::default());
+    scene.set_time(Duration::ZERO);
+    change(&mut scene.state_mut());
+    scene.rebuild();
+    scene.record(after, &mut Region::default());
     let mut buf = vec![Rgb565Pixel(0); W * H];
     let all = Region::full(Rect::new(0, 0, W as i32, H as i32));
     let mut spans = Vec::new();
@@ -36,7 +59,14 @@ where
         all.spans(y as i32, &mut spans);
         for &(a, b) in &spans {
             let px = &mut line[a as usize..b as usize];
-            px.fill(0);
+            match under {
+                Some(u) => {
+                    for (d, s) in px.iter_mut().zip(&u[y * W + a as usize..]) {
+                        *d = s.0;
+                    }
+                }
+                None => px.fill(0),
+            }
             raster::render_span(scene.list(), y as i32, a, px);
             for (d, s) in buf[y * W + a as usize..y * W + b as usize]
                 .iter_mut()

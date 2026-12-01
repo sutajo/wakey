@@ -834,7 +834,45 @@ fn chars(s: &str) -> ModelRc<SharedString> {
     ))
 }
 
+/// The clock scene just saved, on buoyant from `state`, then `change`d and
+/// drawn `after` it, over the photo if there is one; compared.
+fn compare_clock(
+    p: &Preview,
+    name: &str,
+    state: &wakey_ui::pages::clock::ClockState,
+    change: impl FnOnce(&mut wakey_ui::pages::clock::ClockState),
+    after: Duration,
+) {
+    if !p.wanted(name) {
+        return;
+    }
+    let photo = p.photo.borrow();
+    let ours = buoyant::render_changed(
+        state.clone(),
+        wakey_ui::pages::clock::view,
+        change,
+        after,
+        photo.as_deref(),
+    );
+    let slint = &p.buffers.borrow()[p.front.get()];
+    let differ = buoyant::compare(&p.out, name, slint, &ours);
+    println!("         {name}: buoyant differs in {differ} pixels");
+}
+
+/// The clock page's state on buoyant with its words.
+fn clock_state(p: &Preview) -> wakey_ui::pages::clock::ClockState {
+    let l = &p.texts.labels;
+    wakey_ui::pages::clock::ClockState {
+        labels: wakey_ui::pages::clock::ClockLabels {
+            stop_hint: l.stop_hint.clone(),
+            hold_to_stop: l.hold_to_stop.clone(),
+        },
+        ..Default::default()
+    }
+}
+
 fn clock_scenes(p: &Preview) {
+    use wakey_ui::pages::clock::AlarmPhase as Phase;
     let ui = &p.ui;
     let clock = ui.global::<Clock>();
     let time = chars("06:12");
@@ -851,18 +889,43 @@ fn clock_scenes(p: &Preview) {
     ui.set_page(Page::Clock);
     p.run(500);
     p.shot("0-clock");
+    let mut ours = clock_state(p);
+    ours.time = "06:12".into();
+    ours.seconds = "41".into();
+    ours.date = texts.date(&tuesday);
+    ours.alarm = fill(&texts.clock.next_alarm, &next);
+    compare_clock(p, "0-clock", &ours, |_| {}, Duration::ZERO);
     // The minute changes: its last digit rolls (old up and out, new up
     // from below), the date as a whole.
     time.set_row_data(4, "3".into());
     clock.set_date(texts.date(&tuesday.add_days(1)).into());
     p.run(160);
     p.shot("0-clock-rolling");
+    let wednesday = texts.date(&tuesday.add_days(1));
+    compare_clock(
+        p,
+        "0-clock-rolling",
+        &ours,
+        |s| {
+            s.time = "06:13".into();
+            s.date = wednesday.clone();
+        },
+        // Slint's roll starts at the first step after the change.
+        Duration::from_millis(144),
+    );
+    ours.date = wednesday;
     p.run(400);
     clock.set_no_speaker(true);
     clock.set_no_network(true);
     clock.set_time(chars("10:11"));
     p.run(500);
     p.shot("0-clock-missing");
+    ours.time = "10:11".into();
+    ours.no_speaker = true;
+    ours.no_network = true;
+    compare_clock(p, "0-clock-missing", &ours, |_| {}, Duration::ZERO);
+    ours.no_speaker = false;
+    ours.no_network = false;
     clock.set_no_speaker(false);
     clock.set_no_network(false);
     // Ringing: the stop button in the alarm line's place, then held half
@@ -872,9 +935,22 @@ fn clock_scenes(p: &Preview) {
     clock.set_snooze_hint(fill(&texts.clock.snooze_hint, &[("n", &2)]).into());
     p.run(500);
     p.shot("0-clock-ringing");
+    ours.phase = Phase::Ringing;
+    ours.snoozes_left = 2;
+    ours.snooze_hint = fill(&texts.clock.snooze_hint, &[("n", &2)]);
+    compare_clock(p, "0-clock-ringing", &ours, |_| {}, Duration::ZERO);
     p.press(640.0, 652.0);
     p.run(750);
     p.shot("0-clock-stop-held");
+    compare_clock(
+        p,
+        "0-clock-stop-held",
+        &ours,
+        |s| s.stop_held = true,
+        // As long as Slint's: `run(750)` is 46 steps of 16 ms.
+        Duration::from_millis(736),
+    );
+    ours.phase = Phase::Idle;
     p.release(640.0, 652.0);
     clock.set_alarm_phase(AlarmPhase::Idle);
     p.run(500);
@@ -886,6 +962,13 @@ fn clock_scenes(p: &Preview) {
     p.shot("0-clock-cog-fading-in");
     p.run(400);
     p.shot("0-clock-cog");
+    compare_clock(
+        p,
+        "0-clock-cog",
+        &ours,
+        |s| s.cog_shown = true,
+        Duration::from_millis(512),
+    );
     p.run(10_000);
     p.shot("0-clock-cog-fading-out");
     p.run(1000);
@@ -927,7 +1010,13 @@ fn clock_scenes(p: &Preview) {
         clock.set_time(chars(time));
         p.run(500);
         println!("         sky {name}: sun at {elevation:.1}°");
-        p.shot(&format!("0-clock-sky-{name}"));
+        let shot = format!("0-clock-sky-{name}");
+        p.shot(&shot);
+        let mut sky_state = ours.clone();
+        sky_state.sky = gradient.map(|c| wakey_ui::Color::rgb(c.0, c.1, c.2));
+        sky_state.bottom_light = sky::bottom_is_light(&gradient);
+        sky_state.time = time.into();
+        compare_clock(p, &shot, &sky_state, |_| {}, Duration::ZERO);
     }
 }
 
@@ -944,9 +1033,43 @@ fn photo_scenes(p: &Preview, jpeg: Option<&Path>) {
     clock.set_sky_alpha(0.5);
     p.run(500);
     p.shot("0-clock-photo-fading");
+    // As the clock scenes left the page (the last sky, 22:40).
+    let texts = &p.texts;
+    let mut ours = clock_state(p);
+    ours.time = "06:12".into();
+    ours.seconds = "41".into();
+    ours.date = texts.date(&DateTime::from_unix(1_794_290_400).add_days(1));
+    ours.alarm = fill(
+        &texts.clock.next_alarm,
+        &[
+            ("day", &texts.clock.tomorrow as &dyn Display),
+            ("time", &"06:30"),
+        ],
+    );
+    let unix = DateTime {
+        year: 2026,
+        month: 6,
+        day: 21,
+        hour: 20,
+        minute: 40,
+        second: 0,
+        weekday: 0,
+    }
+    .to_unix();
+    let zurich = sky::Location::default();
+    let gradient = sky::gradient(
+        sky::sun_elevation(unix, zurich),
+        sky::sun_rising(unix, zurich),
+    );
+    ours.sky = gradient.map(|c| wakey_ui::Color::rgb(c.0, c.1, c.2));
+    ours.bottom_light = sky::bottom_is_light(&gradient);
+    ours.sky_alpha = 0.5;
+    compare_clock(p, "0-clock-photo-fading", &ours, |_| {}, Duration::ZERO);
     clock.set_sky_alpha(0.0);
     p.run(500);
     p.shot("0-clock-photo");
+    ours.sky_alpha = 0.0;
+    compare_clock(p, "0-clock-photo", &ours, |_| {}, Duration::ZERO);
     clock.set_sky_alpha(1.0);
     p.run(100);
     *p.photo.borrow_mut() = None;

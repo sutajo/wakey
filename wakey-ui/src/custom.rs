@@ -22,6 +22,8 @@ pub const PICTURE: u32 = 0x2000_0000;
 /// Ids of rectangles with four radii ([`corners`]): the radii are in the
 /// id, 7 bits each (top left, top right, bottom right, bottom left).
 pub const CORNERS: u32 = 0x3000_0000;
+/// Ids of vertical gradients ([`crate::gradient`]).
+pub const GRADIENT: u32 = 0x4000_0000;
 /// The index part of an id.
 pub const INDEX: u32 = 0x0FFF_FFFF;
 

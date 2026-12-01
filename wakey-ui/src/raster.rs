@@ -418,6 +418,10 @@ fn draw_op(list: &DisplayList, op: &Op, y: i32, lo: i32, hi: i32, x0: i32, px: &
             }
         }
         Kind::Custom { id } => {
+            if let Some(g) = crate::gradient::get(id) {
+                gradient_span(px, x0, y, lo, hi, s, &op.bounds, &g);
+                return;
+            }
             if let Some(pic) = crate::picture::get(id) {
                 picture_span(px, x0, y, lo, hi, s, &pic, op.color.a);
                 return;
@@ -439,7 +443,7 @@ fn draw_op(list: &DisplayList, op: &Op, y: i32, lo: i32, hi: i32, x0: i32, px: &
             coverage_row(
                 &mut px[(a - x0) as usize..(b - x0) as usize],
                 &row[(a - s.x) as usize..(b - s.x) as usize],
-                op.color,
+                icon_color(op.color),
             );
         }
     }
@@ -492,10 +496,90 @@ fn picture_span(
     }
 }
 
+/// An icon's colour as Slint draws a path: premultiplied, then the alpha
+/// taken out again for the mask (`process_path_mask`), so a translucent
+/// colour loses a little of each channel (240 at 184/255 is 239).
+fn icon_color(c: Color) -> Color {
+    if c.a == u8::MAX || c.a == 0 {
+        return c;
+    }
+    let pm = Pm::of(c);
+    let unmul = |v: u8| (u16::from(v) * 255 / u16::from(pm.a)) as u8;
+    Color::rgba(unmul(pm.r), unmul(pm.g), unmul(pm.b), pm.a)
+}
+
+/// Slint's `Rgb565Pixel::from_rgb_dithered` (a Wakey patch): ordered 4 × 4
+/// Bayer dithering, the bits RGB565 drops becoming a pattern of the
+/// neighbouring levels.
+fn dithered(c: Pm, x: i32, y: i32) -> u16 {
+    const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    let t = BAYER[(y & 3) as usize][(x & 3) as usize];
+    from_rgb(
+        c.r.saturating_add(t / 2),
+        c.g.saturating_add(t / 4),
+        c.b.saturating_add(t / 2),
+    )
+}
+
+/// Line `y` of the vertical gradient `g` filling `s`, within `lo..hi` of
+/// `clip`: Slint's `draw_linear_gradient` for 180° (`start` 0), one command
+/// per pair of stops, its clips as `process_rectangle_impl` works them out.
+/// Each line takes the colour of where it lies between its two stops;
+/// opaque, it is dithered (as Slint's full repaints place the pattern), else
+/// blended.
+#[allow(clippy::too_many_arguments)] // the line's coordinates, as rect_span's
+fn gradient_span(
+    px: &mut [u16],
+    x0: i32,
+    y: i32,
+    lo: i32,
+    hi: i32,
+    s: &Rect,
+    clip: &Rect,
+    g: &crate::gradient::Gradient,
+) {
+    let (w, h) = (s.w as f32, s.h as f32);
+    let pairs = g.stops.len().saturating_sub(1);
+    for (i, pair) in g.stops.windows(2).enumerate() {
+        let ((p1, c1), (p2, c2)) = (pair[0], pair[1]);
+        let top_clip = clip.y - s.y - (h * p1).floor() as i32;
+        let bottom_clip = s.bottom() - clip.bottom() - (h * (1.0 - p2)).ceil() as i32;
+        let left_clip = clip.x - s.x - (w * (1.0 - p2)).ceil() as i32;
+        let right_clip = s.right() - clip.right() - (w * p1).floor() as i32;
+        let size_y = clip.h + top_clip + bottom_clip;
+        let size_x = clip.w + left_clip + right_clip;
+        if size_x == 0 || size_y == 0 {
+            continue;
+        }
+        let p = 255 * (y - clip.y + top_clip) / size_y;
+        // The first pair also fills above it, the last below it.
+        if (i == 0 || p >= 0) && (i + 1 == pairs || p < 255) {
+            let c = interpolate_color(p.clamp(0, 255) as u32, Pm::of(c1), Pm::of(c2));
+            let span = &mut px[(lo - x0) as usize..(hi - x0) as usize];
+            if c.a == u8::MAX {
+                for (k, p) in span.iter_mut().enumerate() {
+                    *p = dithered(c, lo + k as i32, y);
+                }
+            } else {
+                blend_slice(span, c);
+            }
+        }
+    }
+}
+
 /// True if `op` covers all of `x0..x1` on line `y` with opaque pixels, so
 /// nothing under it shows (Slint's patched `Scene::is_opaque_on_line`:
-/// rectangles, rounded ones outside their corner lines).
+/// rectangles, rounded ones outside their corner lines; and an opaque
+/// gradient, which draws every pixel of its lines).
 fn covers(op: &Op, y: i32, x0: i32, x1: i32) -> bool {
+    if let Kind::Custom { id } = op.kind {
+        let b = &op.bounds;
+        return b.x <= x0
+            && b.right() >= x1
+            && y >= b.y
+            && y < b.bottom()
+            && crate::gradient::get(id).is_some_and(|g| g.opaque());
+    }
     let Kind::Rect {
         radii,
         border,

@@ -13,6 +13,7 @@ pub mod controls;
 pub mod custom;
 pub mod damage;
 pub mod font;
+pub mod gradient;
 pub mod icon;
 pub mod label;
 pub mod pages;

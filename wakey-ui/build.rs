@@ -272,20 +272,39 @@ const ICON_RENDERS: &[(&str, u32, u32)] = &[
 /// with `fit` (`i-slint-core` `fitted_path_events`) and zeno, which its
 /// renderer drew paths with.
 fn icon_mask(path: &str, filled: bool, size: u32, weight: f32) -> Vec<u8> {
-    use zeno::{Cap, Command, Fill, Join, Mask, PathData, Stroke, Style, Vector};
+    use lyon_path::Event;
+    use zeno::{Cap, Command, Fill, Join, Mask, Stroke, Style, Vector};
     let scale = (size as f32 - weight).max(0.0) / 24.0;
     let off = weight / 2.0;
-    let map = |p: Vector| Vector::new(p.x * scale + off, p.y * scale + off);
-    let commands: Vec<Command> = path
-        .commands()
-        .map(|c| match c {
-            Command::MoveTo(p) => Command::MoveTo(map(p)),
-            Command::LineTo(p) => Command::LineTo(map(p)),
-            Command::CurveTo(a, b, p) => Command::CurveTo(map(a), map(b), map(p)),
-            Command::QuadTo(a, p) => Command::QuadTo(map(a), map(p)),
-            Command::Close => Command::Close,
-        })
-        .collect();
+    let map = |p: lyon_path::math::Point| Vector::new(p.x * scale + off, p.y * scale + off);
+    // Parsed as `i-slint-core`'s `PathData::Commands`, then turned into
+    // zeno's commands as Slint's renderer does (`path.rs`).
+    let mut builder = lyon_path::Path::builder();
+    lyon_extra::parser::PathParser::new()
+        .parse(
+            &lyon_extra::parser::ParserOptions::DEFAULT,
+            &mut lyon_extra::parser::Source::new(path.chars()),
+            &mut builder,
+        )
+        .expect("icon path");
+    let mut commands = Vec::new();
+    for event in &builder.build() {
+        match event {
+            Event::Begin { at } => commands.push(Command::MoveTo(map(at))),
+            Event::Line { to, .. } => commands.push(Command::LineTo(map(to))),
+            Event::Quadratic { ctrl, to, .. } => {
+                commands.push(Command::QuadTo(map(ctrl), map(to)));
+            }
+            Event::Cubic {
+                ctrl1, ctrl2, to, ..
+            } => commands.push(Command::CurveTo(map(ctrl1), map(ctrl2), map(to))),
+            Event::End { close, .. } => {
+                if close {
+                    commands.push(Command::Close);
+                }
+            }
+        }
+    }
     let style = if filled {
         Style::Fill(Fill::NonZero)
     } else {
