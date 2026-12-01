@@ -103,7 +103,10 @@ where
             let (fps, render_ms) = stats::last();
             (
                 format!("{:02}:{:02}:{:02}", s / 3600 % 24, s / 60 % 60, s % 60),
-                format!("{fps:.1} fps · render {render_ms:.1} ms · {:?}", self.variant),
+                format!(
+                    "{fps:.1} fps · render {render_ms:.1} ms · {:?}",
+                    self.variant
+                ),
             )
         });
         let mut state = self.page.state_mut();

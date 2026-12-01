@@ -6,7 +6,7 @@ use super::{fill_list, random_choice, row, set_rows, with_ctx};
 use crate::app::pages::{self, UiState};
 use crate::app::{Ctx, texts};
 use crate::tidal::{State, TrackStatus};
-use slint::TimerMode;
+use crate::ui::timer::TimerMode;
 use std::time::Duration;
 use wakey_core::alarm::Sound;
 use wakey_core::lang::fill;

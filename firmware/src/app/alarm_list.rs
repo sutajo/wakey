@@ -14,7 +14,7 @@ use super::{Ctx, alarm_page, show_page, texts};
 use crate::ui::buoyant::{OffscreenScene, SceneState};
 use crate::ui::list_layer::{Layout, ListLayer, ListSource, SwipeEnd, SwipePart};
 use crate::ui::screen::Offscreen;
-use slint::{Timer, TimerMode};
+use crate::ui::timer::{Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;

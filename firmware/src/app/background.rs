@@ -14,9 +14,10 @@
 use super::pages::{self, UiState};
 use super::screens::{AppWindow, Page};
 use super::{Ctx, clock_screen};
+use crate::ui::timer::{Timer, TimerMode};
 use crate::ui::{backdrop, power};
 use crate::{clock, photos};
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::ComponentHandle;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;

@@ -16,7 +16,7 @@ use super::screens::{AppWindow, Page};
 use super::{Ctx, show_page, texts};
 use crate::airdrop;
 use crate::net::{Status, Wifi};
-use slint::{Timer, TimerMode};
+use crate::ui::timer::{Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::fmt::Display;
 use std::rc::Rc;

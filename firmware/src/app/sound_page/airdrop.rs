@@ -7,7 +7,7 @@ use super::{fill_list, set_rows, with_ctx};
 use crate::airdrop::{self, State};
 use crate::app::{Ctx, texts};
 use crate::sounds;
-use slint::TimerMode;
+use crate::ui::timer::TimerMode;
 use std::time::Duration;
 use wakey_core::lang::fill;
 use wakey_ui::pages::sound::{SoundRow, SoundRowKind, SoundTab};

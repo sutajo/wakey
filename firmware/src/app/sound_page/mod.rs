@@ -22,7 +22,7 @@ use super::screens::{AppWindow, Page};
 use super::{Ctx, alarm_page, show_page, texts};
 use crate::sounds::{self, SoundFile};
 use crate::tidal::TrackStatus;
-use slint::{Timer, TimerMode};
+use crate::ui::timer::{Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};

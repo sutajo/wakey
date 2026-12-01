@@ -13,7 +13,7 @@ use super::{Ctx, alarm_list, settings_page, show_page, texts};
 use crate::audio::uac::UsbAudio;
 use crate::clock;
 use crate::net::{Status, Wifi};
-use slint::{Timer, TimerMode};
+use crate::ui::timer::{Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};

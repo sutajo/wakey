@@ -273,8 +273,9 @@ where
     }
 
     fn update(&mut self) {
-        // The app's timers are Slint's: they run whoever has the screen.
+        // The app's timers run whoever has the screen.
         self.slint.update();
+        crate::ui::timer::run_due();
         self.apply_posted();
         let on = self.pages.state().page.is_some();
         if on != self.on_buoyant {
@@ -324,7 +325,10 @@ where
     }
 
     fn next_timer(&self) -> Option<Duration> {
-        let slint = self.slint.next_timer();
+        let slint = match (self.slint.next_timer(), crate::ui::timer::next_due()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         if self.wheels_moving() {
             let due = self.wheel_due();
             return Some(slint.map_or(due, |t| t.min(due)));

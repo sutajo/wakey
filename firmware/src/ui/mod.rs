@@ -34,6 +34,7 @@ pub mod power;
 pub mod render_loop;
 pub mod screen;
 pub mod stats;
+pub mod timer;
 #[cfg(feature = "ui-bench")]
 pub mod trace;
 pub mod transition;
