@@ -7,7 +7,7 @@
 //! the list moves, and the page draws the still list.
 
 use super::alarm::AlarmClock;
-use super::screens::{AlarmList, AlarmListLayout, AlarmRow, AppWindow, Clock, Page, Theme};
+use super::screens::{AlarmList, AlarmListLayout, AlarmRow, AppWindow, Page, Theme};
 use super::{Ctx, alarm_page, show_page, texts};
 use crate::ui::list_layer::{Layout, ListLayer, ListSource, SwipeEnd, SwipePart};
 use crate::ui::{platform, rgb565};
@@ -56,17 +56,17 @@ pub fn refresh(window: &AppWindow, alarm: &AlarmClock) {
 }
 
 /// Connects the page's callbacks.
+/// The clock's alarm line was touched: the list, at its top.
+pub fn open(window: &AppWindow, ctx: &Ctx) {
+    refresh(window, &ctx.alarm.borrow());
+    window.global::<AlarmList>().set_error("".into());
+    window.global::<AlarmList>().set_scroll(0.0);
+    show_page(window, ctx, Page::AlarmList);
+}
+
 pub fn start(window: &AppWindow, ctx: &Rc<Ctx>) {
     let list = window.global::<AlarmList>();
 
-    window
-        .global::<Clock>()
-        .on_open_alarm(ctx.with(|window, ctx| {
-            refresh(window, &ctx.alarm.borrow());
-            window.global::<AlarmList>().set_error("".into());
-            window.global::<AlarmList>().set_scroll(0.0);
-            show_page(window, ctx, Page::AlarmList);
-        }));
     list.on_back(ctx.with(|window, ctx| show_page(window, ctx, Page::Clock)));
     list.on_add(ctx.with(|window, ctx| {
         alarm_page::open(window, ctx, AlarmConfig::default());

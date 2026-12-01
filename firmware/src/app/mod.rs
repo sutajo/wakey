@@ -95,7 +95,7 @@ fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
         photo_page::leave(ctx);
     }
     if page == Page::Clock {
-        background::before_clock(window, ctx);
+        background::before_clock(ctx);
     }
     let direction = if settings(from) || settings(page) {
         if depth(page) > depth(from) {
@@ -115,11 +115,11 @@ fn show_page(window: &AppWindow, ctx: &Ctx, page: Page) {
     // What fills the new page's part of the screen until it is rendered:
     // the clock's sky, or the settings pages' background.
     let background = if page == Page::Clock {
-        window.global::<screens::Clock>().get_sky_middle()
+        clock_screen::sky_middle()
     } else {
-        window.global::<screens::Theme>().get_background()
+        rgb565(window.global::<screens::Theme>().get_background())
     };
-    transition::set_background(rgb565(background));
+    transition::set_background(background);
     transition::request(direction);
     // A page moved to buoyant is shown by it (`pages::AppScreen`).
     pages::set_page(page);
@@ -288,7 +288,7 @@ async fn app(
         i2c.clone(),
         speaker.clone(),
     );
-    let _settings = settings_page::start(&ui, &ctx, shown, wifi.clone());
+    let _settings = settings_page::start(&ctx, shown, wifi.clone());
     let _ticker = clock_screen::start(&ui, &ctx, speaker, wifi);
     // Photos converted in the background; shown instead of the sky.
     #[cfg(feature = "photo-demo")]
@@ -323,7 +323,9 @@ async fn app(
     crate::taskstats::start();
     #[cfg(feature = "ui-bench")]
     spawner.spawn(bench::run().unwrap());
-    // Slint's window, and the pages that have moved to buoyant.
+    // Slint's window, and the pages that have moved to buoyant; the page it
+    // starts on (the clock) is shown by whichever has it.
+    pages::set_page(ui.get_page());
     let screen = pages::AppScreen::new(window, pages::view, ctx.clone());
     render_loop::run(screen, display, &mut rot, Some(&mut list)).await
 }

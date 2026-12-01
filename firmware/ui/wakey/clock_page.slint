@@ -98,15 +98,12 @@ export component ClockPage inherits Rectangle {
         }
     }
 
-    // Never shown: embeds the time's glyphs at 280 px. Glyphs are embedded
-    // per font size found in `Text` items, and `Roll` passes its size
-    // through a property, which that search does not follow.
-    Text {
-        visible: false;
-        text: "0123456789:-";
-        font-size: 280px;
-        font-weight: 500;
-    }
+    // The time's glyphs at 280 px are not embedded here (4.6 MB of flash:
+    // every character of the font at that size): the firmware shows this
+    // page on buoyant (`wakey_ui::pages::clock`), and `tools/ui-preview`,
+    // which still draws it to compare, embeds them (`ui/preview.slint`).
+    // Glyphs are embedded per font size found in `Text` items; `Roll` passes
+    // its size through a property, which that search does not follow.
 
     // Time: HH:MM large, seconds small to the right, on the same baseline.
     HorizontalLayout {

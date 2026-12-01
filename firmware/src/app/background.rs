@@ -5,18 +5,19 @@
 //! The photo is drawn behind the page by `ui::backdrop`, which loads it in
 //! idle time once the list layer has lent it its ring (only while the clock
 //! page is shown). Changes fade ([`FADE`]): from the sky to the first photo
-//! the sky's alpha goes down (`Clock.sky-alpha`), between photos the
+//! the sky's alpha goes down (the clock page's `sky_alpha`), between photos the
 //! backdrop blends the two, a step per frame (each a full repaint, ~0.1 s).
 //! While the display sleeps the photo does not change. Back to the clock
 //! from a list's page, the photo is loaded before the slide starts
 //! ([`before_clock`]), so the clock comes in with it, not with the sky.
 
-use super::screens::{AppWindow, Clock, Page};
+use super::pages::{self, UiState};
+use super::screens::{AppWindow, Page};
 use super::{Ctx, clock_screen};
 use crate::ui::{backdrop, power};
 use crate::{clock, photos};
 use slint::{ComponentHandle, Timer, TimerMode};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -52,6 +53,21 @@ struct State {
 thread_local! {
     /// The state, for [`before_clock`] (UI thread only).
     static STATE: RefCell<Option<Rc<RefCell<State>>>> = const { RefCell::new(None) };
+    /// How much of the sky covers the photo: 1 no photo, 0 only the photo.
+    static SKY_ALPHA: Cell<f32> = const { Cell::new(1.0) };
+}
+
+/// How much of the sky covers the photo behind the clock page.
+pub fn sky_alpha() -> f32 {
+    SKY_ALPHA.get()
+}
+
+/// Sets it on the page (a change repaints all of it).
+#[allow(clippy::float_cmp)] // the same value set again
+fn set_sky_alpha(alpha: f32) {
+    if SKY_ALPHA.replace(alpha) != alpha {
+        pages::post(move |s: &mut UiState| s.clock.sky_alpha = alpha);
+    }
 }
 
 /// Keeps the background going while alive.
@@ -121,7 +137,7 @@ fn refresh(st: &mut State) {
 /// slide): with photos on, the ring is taken and the photo loaded now
 /// (~0.2 s before the slide starts), so the clock comes in with it (a list
 /// still moving stops: `backdrop::take_now`).
-pub fn before_clock(window: &AppWindow, ctx: &Ctx) {
+pub fn before_clock(ctx: &Ctx) {
     let Some(state) = STATE.with(|s| s.borrow().clone()) else {
         return;
     };
@@ -149,7 +165,7 @@ pub fn before_clock(window: &AppWindow, ctx: &Ctx) {
     if shown {
         // No fade: it is there when the slide brings the clock in.
         backdrop::set_mix(1.0);
-        window.global::<Clock>().set_sky_alpha(0.0);
+        set_sky_alpha(0.0);
         log::info!(
             "background: photo ready for the clock in {} ms",
             t.elapsed().as_millis()
@@ -175,21 +191,20 @@ fn tick(window: &AppWindow, ctx: &Rc<Ctx>, state: &Rc<RefCell<State>>, timer: &R
         // The fade timer ends it.
         return;
     }
-    let clock = window.global::<Clock>();
     if on && page == Page::Settings && backdrop::lent() {
         // Shown again when the clock is; no changes meanwhile.
         return;
     }
     if !on || !on_clock || !backdrop::lent() {
-        if clock.get_sky_alpha() < 1.0 {
+        if sky_alpha() < 1.0 {
             if on_clock && backdrop::shown().is_some() {
                 // Photos switched off on the clock page: the sky comes back.
-                clock_screen::set_sky(window, ctx.location, minute_now());
+                clock_screen::set_sky(ctx.location, minute_now());
                 begin(window, &mut st, state, timer, Fade::Out);
             } else {
                 // Nothing behind the page any more (another page took the
                 // ring): the sky at once.
-                clock.set_sky_alpha(1.0);
+                set_sky_alpha(1.0);
                 backdrop::hide();
             }
         }
@@ -247,7 +262,9 @@ fn begin(
     let me = Rc::downgrade(timer);
     // Faster than the frames come: each step is the frame's own time.
     timer.start(TimerMode::Repeated, Duration::from_millis(30), move || {
-        let Some(window) = weak.upgrade() else { return };
+        if weak.upgrade().is_none() {
+            return;
+        }
         let mut st = state.borrow_mut();
         let Some((kind, started)) = st.fade else {
             return;
@@ -255,13 +272,13 @@ fn begin(
         let t = (started.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.0);
         // Ease in and out.
         let e = t * t * (3.0 - 2.0 * t);
-        let clock = window.global::<Clock>();
         match kind {
-            Fade::In => clock.set_sky_alpha(1.0 - e),
-            Fade::Out => clock.set_sky_alpha(e),
+            Fade::In => set_sky_alpha(1.0 - e),
+            Fade::Out => set_sky_alpha(e),
             Fade::Cross => {
                 backdrop::set_mix(e);
-                window.set_repaint_all(!window.get_repaint_all());
+                // The photo changed under the page.
+                pages::repaint_all();
             }
         }
         if t >= 1.0 {

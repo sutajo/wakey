@@ -12,11 +12,11 @@
 
 use super::background::CHANGE_MIN;
 use super::pages::{self, UiState};
-use super::screens::{AppWindow, Clock, Page};
+use super::screens::{AppWindow, Page};
 use super::{Ctx, show_page, texts};
 use crate::airdrop;
 use crate::net::{Status, Wifi};
-use slint::{ComponentHandle, Timer, TimerMode};
+use slint::{Timer, TimerMode};
 use std::cell::{Cell, RefCell};
 use std::fmt::Display;
 use std::rc::Rc;
@@ -71,19 +71,11 @@ pub fn tab() -> SettingsTab {
     TAB.get()
 }
 
-/// Connects the clock page's cogwheel; returns the page's once-a-second
-/// refresh (keep it).
-pub fn start(window: &AppWindow, ctx: &Rc<Ctx>, shown: Shown, wifi: Wifi) -> Timer {
+/// Gives the page its words; returns its once-a-second refresh (keep it).
+pub fn start(ctx: &Rc<Ctx>, shown: Shown, wifi: Wifi) -> Timer {
     SOURCE.with(|s| *s.borrow_mut() = Some(Rc::new(Source { shown, wifi })));
     let labels = labels();
     pages::post(move |s: &mut UiState| s.settings.labels = labels);
-    window
-        .global::<Clock>()
-        .on_open_settings(ctx.with(|window, ctx| {
-            // Opens on the first tab, as the alarm list opens at its top.
-            show_tab(ctx, SettingsTab::Display);
-            show_page(window, ctx, Page::Settings);
-        }));
     let timer = Timer::default();
     timer.start(
         TimerMode::Repeated,
@@ -95,6 +87,13 @@ pub fn start(window: &AppWindow, ctx: &Rc<Ctx>, shown: Shown, wifi: Wifi) -> Tim
         }),
     );
     timer
+}
+
+/// The clock's cogwheel was touched: the page, on its first tab (as the
+/// alarm list opens at its top).
+pub fn open(window: &AppWindow, ctx: &Ctx) {
+    show_tab(ctx, SettingsTab::Display);
+    show_page(window, ctx, Page::Settings);
 }
 
 /// What the page did.

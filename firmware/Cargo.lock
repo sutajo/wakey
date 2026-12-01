@@ -5435,6 +5435,8 @@ version = "0.1.0"
 dependencies = [
  "buoyant",
  "embedded-touch",
+ "lyon_extra",
+ "lyon_path",
  "serde_json",
  "skrifa",
  "swash",

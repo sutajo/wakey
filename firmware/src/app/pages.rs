@@ -11,7 +11,7 @@
 //! buffers.
 
 use super::screens::Page as SlintPage;
-use super::{Ctx, alarm_page, name_page, settings_page};
+use super::{Ctx, alarm_page, clock_screen, name_page, settings_page};
 use crate::display::ppa::{PpaRotator, Target};
 use crate::ui::buoyant::BuoyantScreen;
 use crate::ui::dim;
@@ -20,7 +20,7 @@ use crate::ui::platform::SlintScreen;
 use crate::ui::screen::{Rendered, Screen};
 use core::time::Duration;
 use embassy_time::Instant;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wakey_ui::Color;
 use wakey_ui::buoyant::focus::DefaultFocus;
@@ -28,12 +28,14 @@ use wakey_ui::buoyant::match_view;
 use wakey_ui::buoyant::render::AnimatedJoin;
 use wakey_ui::buoyant::view::prelude::*;
 use wakey_ui::pages::alarm::{self, AlarmState};
+use wakey_ui::pages::clock::{self, ClockState};
 use wakey_ui::pages::name::{self, NameState};
 use wakey_ui::pages::settings::{self, SettingsState};
 
 /// The pages buoyant shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Clock,
     Alarm,
     Name,
     Settings,
@@ -43,6 +45,7 @@ impl Page {
     /// The buoyant page for Slint's `page`, if it has moved over.
     fn of(page: SlintPage) -> Option<Self> {
         match page {
+            SlintPage::Clock => Some(Self::Clock),
             SlintPage::Alarm => Some(Self::Alarm),
             SlintPage::Name => Some(Self::Name),
             SlintPage::Settings => Some(Self::Settings),
@@ -56,6 +59,7 @@ impl Page {
 pub struct UiState {
     /// The page shown, if it is buoyant's.
     pub page: Option<Page>,
+    pub clock: ClockState,
     pub alarm: AlarmState,
     pub name: NameState,
     pub settings: SettingsState,
@@ -64,6 +68,7 @@ pub struct UiState {
 /// The buoyant pages: the one shown, or nothing (Slint has the screen).
 pub fn view(s: &UiState) -> impl View<Color, UiState> + use<> {
     match_view!(s.page, {
+        Some(Page::Clock) => Lens::new(clock::view(&s.clock), |s: &mut UiState| &mut s.clock),
         Some(Page::Alarm) => Lens::new(alarm::view(&s.alarm), |s: &mut UiState| &mut s.alarm),
         Some(Page::Name) => Lens::new(name::view(&s.name), |s: &mut UiState| &mut s.name),
         Some(Page::Settings) => Lens::new(settings::view(&s.settings), |s: &mut UiState| {
@@ -78,6 +83,14 @@ type Posted = Box<dyn FnOnce(&mut UiState)>;
 thread_local! {
     /// Changes waiting for the render loop's next round.
     static POSTED: RefCell<Vec<Posted>> = const { RefCell::new(Vec::new()) };
+    /// Something under the page changed (the clock's photo): all again.
+    static REPAINT_ALL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Repaints all of the screen, both buffers (what is under the page
+/// changed: the clock face's photo in a cross-fade).
+pub fn repaint_all() {
+    REPAINT_ALL.set(true);
 }
 
 /// Changes what the buoyant pages show (from the UI thread).
@@ -166,6 +179,12 @@ where
 
     /// Hands the pages' actions to their view models.
     fn dispatch(&mut self) {
+        if !self.pages.state().clock.actions.is_empty() {
+            let actions = core::mem::take(&mut self.pages.state_mut().clock.actions);
+            for action in actions {
+                clock_screen::on_action(&self.ctx, action);
+            }
+        }
         if !self.pages.state().alarm.actions.is_empty() {
             let time = self.pages.state().alarm.time();
             let actions = core::mem::take(&mut self.pages.state_mut().alarm.actions);
@@ -237,6 +256,13 @@ where
         // so by its `repaint-all`).
         if dim::changed_since(&mut self.dim_seen) && self.on_buoyant {
             self.owed = 2;
+        }
+        if REPAINT_ALL.replace(false) {
+            if self.on_buoyant {
+                self.owed = 2;
+            } else if let Some(window) = self.ctx.window.upgrade() {
+                window.set_repaint_all(!window.get_repaint_all());
+            }
         }
         // The wheels' motion, a step per tick, as Slint's 16 ms timer ran
         // it: the first a tick after the release.

@@ -1,0 +1,17 @@
+// The firmware's UI as ui-preview draws it (`firmware/ui/wakey.slint`), plus
+// the clock's digits at 280 px: the firmware no longer embeds them (its
+// clock page runs on buoyant, and Slint embeds every character of the font
+// at each size it finds: 4.6 MB of flash), but the preview still draws
+// Slint's clock to compare it with buoyant's.
+export * from "../../../firmware/ui/wakey.slint";
+
+// Never shown: embeds the glyphs at 280 px (`Roll` passes its size
+// through a property, which the search for sizes does not follow).
+export component ClockGlyphs inherits Window {
+    Text {
+        visible: false;
+        text: "0123456789:-";
+        font-size: 280px;
+        font-weight: 500;
+    }
+}
